@@ -1,0 +1,10 @@
+{
+  "name": "views-tracker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {"node": ">=22"},
+  "main": "server.js",
+  "scripts": {"start": "node server.js", "check": "node --check server.js && node --check youtube.js && node --check public/app.js"},
+  "dependencies": {"express": "^5.1.0", "mysql2": "^3.14.0"}
+}

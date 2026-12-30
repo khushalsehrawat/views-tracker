@@ -1,0 +1,155 @@
+'use strict';
+const $=id=>document.getElementById(id),storeKey='uploadLedger.v1';
+function read(){try{return JSON.parse(localStorage.getItem(storeKey))||{}}catch{return {}}}
+let records=[],channels=[],lastRefresh=null,lastRun=null,active=null,editing=null,refreshing=false,adding=false,toastTimer;
+const fold=s=>String(s).trim().toLowerCase();
+for(const r of records){if(!channels.some(c=>fold(c)===fold(r.channel)))channels.push(r.channel);if(!r.timeSource)r.timeSource='recorded'}
+channels=channels.filter((x,i,a)=>typeof x==='string'&&x.trim()&&a.findIndex(c=>fold(c)===fold(x))===i);
+let revision=0,cloudReady=false,saving=false,pending=null,conflict=false;
+function snapshot(){return {records,channels,lastRefresh,lastRun}}
+function status(label,notice=''){let el=$('cloudStatus');el.textContent=label;let n=$('cloudNotice');n.textContent=notice;n.hidden=!notice}
+async function flush(){
+ if(saving||!pending||!cloudReady||conflict)return;
+ saving=true;
+ while(pending&&!conflict){
+  const data=pending;pending=null;status('Saving to database…');
+  try{const res=await fetch('/api/state',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision,data}),cache:'no-store'});
+   if(res.status===409){conflict=true;pending=JSON.parse(JSON.stringify(snapshot()));status('Save conflict','Another device changed your records. Download a backup of this tab, reload, and import it if needed.');break}
+   if(!res.ok)throw Error('Save failed');
+   const json=await res.json();revision=json.revision;status('Saved to database');$('retrySave').hidden=true;
+  }catch{pending=JSON.parse(JSON.stringify(snapshot()));status('Not saved','Database connection failed. Click Retry database save, or download a backup before closing.');$('retrySave').hidden=false;break}
+ }
+ saving=false;
+}
+function persist(){if(!cloudReady)return false;pending=JSON.parse(JSON.stringify(snapshot()));flush();return true}
+$('retrySave').onclick=()=>flush();
+window.addEventListener('beforeunload',event=>{if(saving||pending){event.preventDefault();event.returnValue=''}});
+async function loadCloud(){
+ try{const res=await fetch('/api/state',{cache:'no-store'});if(!res.ok)throw Error();const obj=await res.json();revision=obj.revision;records=obj.data.records||[];channels=obj.data.channels||[];lastRefresh=obj.data.lastRefresh||null;lastRun=obj.data.lastRun||null;cloudReady=true;$('trackerMain').hidden=false;status('Saved to database');setRefresh();render();$('activityScroll').scrollLeft=$('activityScroll').scrollWidth}
+ catch{status('Database unavailable','Could not load your database. Check Hostinger database settings and reload. No existing data was overwritten.')}
+}
+function importBackup(data){
+ if(!data||!Array.isArray(data.channels)||!Array.isArray(data.records)||data.records.length>5000)throw Error('Invalid backup');
+ const merged=[...records],names=[...channels],known=new Set(records.map(r=>r.videoId));
+ for(const c of data.channels){if(typeof c!=='string'||!c.trim()||c.length>100)throw Error('Invalid channel');if(!names.some(n=>fold(n)===fold(c)))names.push(c)}
+ let additions=0;
+ for(const r of data.records){
+  if(!r||!/^[-_A-Za-z0-9]{11}$/.test(r.videoId||'')||typeof r.id!=='string'||typeof r.channel!=='string'||!r.channel.trim()||!/^\d{4}-\d{2}-\d{2}$/.test(r.date||''))throw Error('Invalid video record');
+  if(known.has(r.videoId))continue;
+  known.add(r.videoId);merged.push({...r,id:crypto.randomUUID()});additions++;if(!names.some(n=>fold(n)===fold(r.channel)))names.push(r.channel);
+ }
+ if(merged.length>5000||names.length>500)throw Error('Backup exceeds tracker size limit');
+ records=merged;channels=names;
+ if(!lastRefresh&&data.lastRefresh)lastRefresh=data.lastRefresh;if(!lastRun&&data.lastRun)lastRun=data.lastRun;
+ persist();render();toast('Imported '+additions+' videos. Existing records kept.');
+}
+$('importBtn').onclick=()=>$('importFile').click();
+$('importFile').onchange=async()=>{const f=$('importFile').files[0];if(!f)return;try{if(f.size>2000000)throw Error('Backup is too large');importBackup(JSON.parse(await f.text()))}catch(e){toast('Import failed: '+e.message,true)}finally{$('importFile').value=''}};
+function dateKey(d=new Date()){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
+function timeKey(d=new Date()){return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}
+function backDate(n){let d=new Date();d.setDate(d.getDate()-n);return dateKey(d)}
+function dateText(v){return v?new Date(v+'T12:00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'}):'Date unavailable'}
+function timeText(v){if(!v)return 'Time unavailable';const [h,m]=v.split(':').map(Number);return (h%12||12)+':'+String(m).padStart(2,'0')+' '+(h<12?'AM':'PM')}
+const formatNum=n=>new Intl.NumberFormat('en-IN').format(n),stamp=v=>new Date(v).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'});
+function idFromUrl(str){try{const u=new URL(str);if(!['https:','http:'].includes(u.protocol))return null;let p=u.pathname.split('/').filter(Boolean),id;if(['youtu.be','www.youtu.be'].includes(u.hostname))id=p[0];else if(['youtube.com','www.youtube.com','m.youtube.com','music.youtube.com','youtube-nocookie.com','www.youtube-nocookie.com'].includes(u.hostname)){id=p[0]==='watch'?u.searchParams.get('v'):['shorts','live','embed','v'].includes(p[0])?p[1]:null}return /^[A-Za-z0-9_-]{11}$/.test(id||'')?id:null}catch{return null}}
+function toast(message,error=false){let t=$('toast');t.textContent=message;t.className='toast'+(error?' error':'');t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.hidden=true,5500)}
+function make(tag,cls,txt){let el=document.createElement(tag);if(cls)el.className=cls;if(txt!==undefined)el.textContent=txt;return el}
+const refreshIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 11a8 8 0 1 0-2.4 6M20 4v7h-7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const icons={edit:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20h4L20 8l-4-4L4 16zM14 6l4 4"/></svg>',del:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5"/></svg>'};
+function avatar(name){let words=name.trim().split(/\s+/);return (words.length>1?words[0][0]+words[1][0]:name.slice(0,2)).toUpperCase()}
+function setRefresh(text='Refresh all views'){for(const b of document.querySelectorAll('.refresh')){b.disabled=refreshing;b.innerHTML=refreshIcon+'<span></span>';b.lastElementChild.textContent=text;if(refreshing)b.firstElementChild.classList.add('spinner')}}
+function channelRecords(name){return records.filter(r=>fold(r.channel)===fold(name))}
+function showHome(){active=null;$('homeView').hidden=false;$('channelView').hidden=true;render();$('activityScroll').scrollLeft=$('activityScroll').scrollWidth;window.scrollTo(0,0)}
+function openChannel(name){active=name;$('homeView').hidden=true;$('channelView').hidden=false;$('search').value='';$('dateFilter').value='all';$('customDate').hidden=true;$('videoError').hidden=true;$('videoUrl').value='';$('selectedName').textContent=name;$('selectedAvatar').textContent=avatar(name);render();window.scrollTo(0,0)}
+let activityDate=null;
+function dailyEntries(data,days,now=new Date()){
+ const buckets=new Map();
+ for(let offset=days-1;offset>=0;offset--){const date=new Date(now);date.setDate(date.getDate()-offset);const key=dateKey(date);buckets.set(key,{date:key,videos:0,channels:new Map()})}
+ for(const r of data){const bucket=buckets.get(r.date);if(!bucket||!r.channel)continue;const key=fold(r.channel);bucket.videos++;bucket.channels.set(key,(bucket.channels.get(key)||0)+1)}
+ return [...buckets.values()];
+}
+function dailyDetail(bucket){
+ const now=dateKey();$('dayDetailTitle').textContent=bucket.date===now?'Today · '+dateText(bucket.date):dateText(bucket.date);
+ $('dayDetailSummary').textContent=bucket.videos+' video'+(bucket.videos===1?'':'s')+' · '+bucket.channels.size+' channel'+(bucket.channels.size===1?'':'s')+' posted';
+ let container=$('dailyChannelList');container.replaceChildren();
+ const all=channels.slice().sort((a,b)=>(bucket.channels.get(fold(b))||0)-(bucket.channels.get(fold(a))||0)||a.localeCompare(b));
+ if(!all.length){container.append(make('p','muted','Add a channel to start your daily activity.'));return}
+ for(const name of all){const n=bucket.channels.get(fold(name))||0,row=make('div','daily-channel-row'+(n?' posted':''));row.append(make('strong','',name),make('span','',n?n+' video'+(n===1?'':'s'):'Not posted'));container.append(row)}
+}
+function renderActivity(){
+ const days=Number($('activityRange').value)||7,entries=dailyEntries(records,days),today=entries[entries.length-1];
+ $('todayPosted').textContent=today.channels.size;$('todayChannelCoverage').textContent='of '+channels.length+' channels';$('todayUploads').textContent=today.videos;
+ $('activeDays').textContent=entries.filter(d=>d.videos>0).length;$('periodCount').textContent='of '+days+' days';
+ if(!entries.some(d=>d.date===activityDate))activityDate=today.date;
+ const max=Math.max(1,...entries.map(d=>d.videos)),step=Math.max(1,Math.ceil(max/4)),top=step*Math.max(2,Math.ceil(max/step))+step;
+ const axis=$('activityAxis'),lines=$('activityGrid'),cols=$('activityDays'),chart=$('activityChart');
+ chart.style.setProperty('--chart-min',Math.max(440,days*54+38)+'px');cols.style.setProperty('--days',days);
+ axis.replaceChildren();lines.replaceChildren();cols.replaceChildren();
+ for(let tick=0;tick<=top;tick+=step){let label=make('span','',String(tick)),line=make('i'),bottom=(tick/top*100)+'%';label.style.bottom=bottom;line.style.bottom=bottom;axis.append(label);lines.append(line)}
+ const weekday=new Intl.DateTimeFormat('en-IN',{weekday:'short'}),shortDate=new Intl.DateTimeFormat('en-IN',{day:'numeric',month:'short'});
+ for(const entry of entries){const d=new Date(entry.date+'T12:00:00'),button=make('button','day-bar');button.type='button';button.setAttribute('aria-pressed',String(activityDate===entry.date));button.setAttribute('aria-label',dateText(entry.date)+': '+entry.videos+' videos, '+entry.channels.size+' channels');
+ const pair=make('div','bar-pair');for(const [value,cls] of [[entry.videos,'bar'],[entry.channels.size,'bar channel']]){const bar=make('span',cls);bar.style.height=(value/top*100)+'%';if(value)bar.append(make('strong','',String(value)));pair.append(bar)}
+ button.append(pair,make('span','day-name',entry.date===today.date?'Today':weekday.format(d)),make('span','day-date',shortDate.format(d)));button.onclick=()=>{activityDate=entry.date;for(const [i,b] of [...cols.children].entries())b.setAttribute('aria-pressed',String(entries[i].date===activityDate));dailyDetail(entry)};cols.append(button)}
+ dailyDetail(entries.find(d=>d.date===activityDate)||today);
+}
+$('activityRange').onchange=()=>{activityDate=null;renderActivity();$('activityScroll').scrollLeft=$('activityScroll').scrollWidth};
+function recentDay(data,date){
+ const list=data.filter(r=>r.date===date).sort((a,b)=>(b.time||'').localeCompare(a.time||'')||(b.created||0)-(a.created||0));
+ const known=list.filter(r=>Number.isFinite(r.views));
+ return {list,known:known.length,total:known.reduce((sum,r)=>sum+r.views,0),channels:new Set(list.map(r=>fold(r.channel))).size};
+}
+function renderRecent(){
+ for(const [prefix,date] of [['recentToday',dateKey()],['recentYesterday',backDate(1)]]){
+  const day=recentDay(records,date);
+  $(prefix+'Date').textContent=dateText(date);
+  $(prefix+'Views').textContent=day.known?formatNum(day.total):'—';
+  $(prefix+'Summary').textContent=day.list.length+' video'+(day.list.length===1?'':'s')+' · '+day.channels+' channel'+(day.channels===1?'':'s')+' · '+day.known+'/'+day.list.length+' view counts known';
+  const list=$(prefix+'List');list.replaceChildren();
+  if(!day.list.length){list.append(make('div','recent-empty','No videos recorded for this day.'));continue}
+  for(const r of day.list){
+   const row=make('div','recent-row'),video=make('div','recent-video'),img=make('img');img.src='https://i.ytimg.com/vi/'+r.videoId+'/mqdefault.jpg';img.alt='';img.loading='lazy';
+   const info=make('div','recent-info'),a=make('a','',r.title||'Untitled video');a.href='https://www.youtube.com/watch?v='+r.videoId;a.target='_blank';a.rel='noopener noreferrer';
+   const source=r.timeSource==='youtube'?'YouTube publication time':r.timeSource==='youtube-date'?'YouTube publication date only':r.timeSource==='logged'?'Logged time · actual publish time unavailable':'Recorded upload time';
+   info.append(a,make('span','channel-line',r.channel),make('span','time-line',r.time?timeText(r.time):'Exact time unavailable'),make('span','time-source',source));
+   if(!r.time&&Number.isFinite(r.created)){const logged=new Date(r.created);if(!Number.isNaN(logged.valueOf()))info.append(make('span','time-source','Logged '+stamp(r.created)))}
+   video.append(img,info);
+   const views=make('div','recent-views');views.append(make('strong','',Number.isFinite(r.views)?formatNum(r.views):'—'),make('span','','views'));
+   if(r.unavailable)views.append(make('span','',Number.isFinite(r.views)?'Saved · refresh failed':'Refresh unavailable'));
+   else if(r.updated)views.append(make('span','','Updated '+stamp(r.updated)));
+   else views.append(make('span','','Not refreshed'));
+   row.append(video,views);list.append(row);
+  }
+ }
+ let zone='local time';try{zone=Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll('_',' ')}catch{}
+ $('recentNote').textContent='Times shown in '+zone+'. Totals are the latest cumulative views of videos posted on each date, not views gained during that date. Refresh updates saved counts.';
+}
+function renderRefreshReport(){
+ const val=$('refreshDelta'),caption=$('refreshDeltaCaption'),time=$('refreshRunTime'),detail=$('refreshRunDetail');
+ val.className='';if(!lastRun){val.textContent='—';caption.textContent='Refresh once to establish a baseline.';time.textContent='No completed refresh yet.';detail.textContent='';return}
+ const delta=lastRun.delta;val.textContent=lastRun.compared?(delta>0?'+':'')+formatNum(delta):'—';if(lastRun.compared)val.className=delta>0?'positive':delta<0?'negative':'';
+ caption.textContent=lastRun.compared?'Net change across '+lastRun.compared+' comparable video'+(lastRun.compared===1?'':'s'):'No previous view counts to compare';
+ time.textContent='Last refresh attempt: '+stamp(lastRun.at);
+ detail.textContent=lastRun.refreshed+' updated · '+lastRun.baseline+' first-time count'+(lastRun.baseline===1?'':'s')+' · '+lastRun.failed+' unavailable';
+}
+function backupRecords(){const data={version:1,records,channels,lastRefresh,lastRun};const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='upload-ledger-backup-'+dateKey()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);toast('Backup downloaded.')}
+$('backupBtn').onclick=backupRecords;
+function render(){const today=dateKey();$('totalChannels').textContent=channels.length;$('homeToday').textContent=records.filter(r=>r.date===today).length;$('homeVideos').textContent=records.length;$('channelCount').textContent=channels.length+' channel'+(channels.length===1?'':'s');$('channelEmpty').hidden=channels.length>0;$('homeRefresh').textContent=lastRefresh?'Last successful view refresh: '+stamp(lastRefresh):'No view refresh yet.';
+let cards=$('channelCards');cards.replaceChildren();for(const name of channels){const list=channelRecords(name),todayCount=list.filter(r=>r.date===today).length,known=list.filter(r=>Number.isFinite(r.views));const b=make('button','channel-card');b.type='button';b.setAttribute('aria-label','Open '+name);let top=make('div','channel-top');top.append(make('div','avatar',avatar(name)),make('div','channel-name',name));let sum=make('div','channel-summary');for(const [n,l] of [[list.length,'Videos'],[todayCount,'Today']]){let cell=make('div');cell.append(make('strong','',String(n)),make('span','',l));sum.append(cell)}let foot=make('div','channel-foot');foot.append(make('span','',known.length?formatNum(known.reduce((s,r)=>s+r.views,0))+' known views':'No views fetched'),make('b','','Open channel'));b.append(top,sum,foot);b.onclick=()=>openChannel(name);cards.append(b)}
+renderRefreshReport();renderActivity();renderRecent();if(!active)return;let list=channelRecords(active),known=list.filter(r=>Number.isFinite(r.views));$('channelToday').textContent=list.filter(r=>r.date===today).length;$('channelVideos').textContent=list.length;$('channelViews').textContent=known.length?formatNum(known.reduce((s,r)=>s+r.views,0)):'—';$('coverage').textContent=known.length?known.length+' of '+list.length+' videos':'Not fetched';let f=$('dateFilter').value,q=$('search').value.trim().toLowerCase(),custom=$('customDate').value;$('customDate').hidden=f!=='custom';let filtered=list.filter(r=>(!q||[r.title,r.videoId].join(' ').toLowerCase().includes(q))&&(f==='all'||f==='today'&&r.date===today||f==='yesterday'&&r.date===backDate(1)||f==='week'&&r.date>=backDate(6)&&r.date<=today||f==='custom'&&r.date===custom)).sort((a,b)=>(b.date+'T'+(b.time||'')).localeCompare(a.date+'T'+(a.time||''))||b.created-a.created);
+$('resultCount').textContent=filtered.length+' video'+(filtered.length===1?'':'s');$('tableWrap').hidden=!filtered.length;$('videoEmpty').hidden=!!filtered.length;$('videoEmpty').replaceChildren(make('strong','',list.length?'No matching videos':'No videos yet'),document.createTextNode(list.length?'Try a different date or search.':'Paste your first video link above.'));$('lastRefresh').textContent=lastRefresh?'Last successful refresh: '+stamp(lastRefresh):'No view refresh yet';
+let rows=$('rows');rows.replaceChildren();for(const r of filtered){let tr=make('tr'),td=make('td'),v=make('div','video'),img=make('img','thumb');img.src='https://i.ytimg.com/vi/'+r.videoId+'/mqdefault.jpg';img.alt='';img.loading='lazy';let detail=make('div'),a=make('a','',r.title||'Untitled video');a.href='https://www.youtube.com/watch?v='+r.videoId;a.target='_blank';a.rel='noopener noreferrer';detail.append(a,make('div','small',r.title?r.videoId:'Title unavailable · '+r.videoId));v.append(img,detail);td.append(v);tr.append(td);td=make('td');td.append(make('div','num',dateText(r.date)),make('div','small',timeText(r.time)),make('div','small',r.timeSource==='youtube'?'YouTube publication time':r.timeSource==='youtube-date'?'YouTube date only':r.timeSource==='logged'?'Logged time (not publish time)':'Recorded upload time'));tr.append(td);
+td=make('td');td.append(make('div','num',Number.isFinite(r.views)?formatNum(r.views):'—'));if(r.unavailable)td.append(make('div','small',Number.isFinite(r.views)?'Saved count · refresh failed':'Refresh unavailable'));else if(Number.isFinite(r.delta)&&r.delta!==0)td.append(make('div','small'+(r.delta>0?' gain':''),(r.delta>0?'+':'')+formatNum(r.delta)+' since refresh'));else td.append(make('div','small',r.updated?'Updated '+stamp(r.updated):'Not fetched'));tr.append(td);
+td=make('td');let acts=make('div','actions');for(const [key,label,fn] of [['edit','Edit details',()=>editVideo(r)],['del','Delete video',()=>{if(confirm('Remove this video from your tracker?')){records=records.filter(x=>x.id!==r.id);persist();render()}}]]){let b=make('button','iconbtn');b.type='button';b.title=label;b.setAttribute('aria-label',label);b.innerHTML=icons[key];b.onclick=fn;acts.append(b)}td.append(acts);tr.append(td);rows.append(tr)}}
+$('homeButton').onclick=$('backButton').onclick=showHome;
+$('channelForm').onsubmit=e=>{e.preventDefault();const name=$('channelName').value.trim();if(!name)return;let existing=channels.find(c=>fold(c)===fold(name));if(existing){openChannel(existing);toast('Channel already exists.');return}channels.push(name);persist();$('channelName').value='';openChannel(name);toast('Channel added.')};
+async function request(ids,mode){const res=await fetch('/api/views',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids,mode}),cache:'no-store'});if(!res.ok)throw Error('Request unavailable');const data=await res.json();return data.items||[]}
+function withMetadata(record,item){let r={...record};if(item.title&&!r.title)r.title=item.title;if(item.publishedAt&&['logged','youtube-date'].includes(r.timeSource)){const val=item.publishedAt;if(/^\d{4}-\d{2}-\d{2}$/.test(val)){r.date=val;r.time='';r.timeSource='youtube-date'}else{const d=new Date(val);if(!Number.isNaN(d.valueOf())){r.date=dateKey(d);r.time=timeKey(d);r.timeSource='youtube'}}}return r}
+$('videoForm').onsubmit=async e=>{e.preventDefault();if(adding||!active)return;const channel=active,videoId=idFromUrl($('videoUrl').value.trim());let err=$('videoError');err.hidden=true;if(!videoId){err.textContent='Enter a valid YouTube video or Shorts link.';err.hidden=false;return}if(records.some(r=>r.videoId===videoId)){err.textContent='This video is already in your tracker.';err.hidden=false;return}adding=true;const btn=$('addVideoBtn');btn.disabled=true;btn.textContent='Fetching details…';const now=new Date();let record={id:crypto.randomUUID(),channel,videoId,title:'',date:dateKey(now),time:timeKey(now),timeSource:'logged',created:now.valueOf(),views:null,updated:null,delta:null,unavailable:false};try{const [item]=await request([videoId],'metadata');if(item)record=withMetadata(record,item)}catch{}finally{records.push(record);persist();if(active===channel)$('videoUrl').value='';adding=false;btn.disabled=false;btn.textContent='Add video';render();toast(record.title?'Video added'+(record.timeSource==='logged'?' · using logged time.':'.'):'Video saved · title unavailable; edit if needed.',!record.title)}};
+function editVideo(r){editing=r.id;$('editTitle').value=r.title||'';$('editDate').value=r.timeSource==='logged'?'':r.date||'';$('editTime').value=r.timeSource==='logged'?'':r.time||'';$('editDialog').showModal()}
+$('cancelEdit').onclick=()=>$('editDialog').close();
+$('editForm').onsubmit=e=>{e.preventDefault();records=records.map(r=>{if(r.id!==editing)return r;let date=$('editDate').value,time=$('editTime').value;return {...r,title:$('editTitle').value.trim(),...(date?{date,time,timeSource:'recorded'}:{})}});persist();$('editDialog').close();render()};
+for(let id of ['search','dateFilter','customDate'])$(id).addEventListener(id==='search'?'input':'change',()=>{if(id==='dateFilter'&&$('dateFilter').value==='custom'&&!$('customDate').value)$('customDate').value=dateKey();render()});
+async function refreshAll(){if(refreshing)return;if(!records.length){toast('Add a video first.');return}refreshing=true;setRefresh('Refreshing…');let done=0,missing=0,compared=0,baseline=0,netDelta=0;const ids=[...new Set(records.map(r=>r.videoId))];try{for(let i=0;i<ids.length;i+=5){const batch=ids.slice(i,i+5);let items=[];try{items=await request(batch,'views')}catch{}let map=new Map(items.map(x=>[x.id,x])),updated=new Date().toISOString(),success=false;records=records.map(r=>{if(!batch.includes(r.videoId))return r;let item=map.get(r.videoId)||{},next=withMetadata(r,item);if(!Number.isSafeInteger(item.views)||item.views<0){missing++;return {...next,unavailable:true}}done++;success=true;const delta=Number.isFinite(r.views)?item.views-r.views:null;if(delta===null)baseline++;else{compared++;netDelta+=delta}return {...next,views:item.views,delta,updated,unavailable:false}});if(success)lastRefresh=updated;persist();render();setRefresh('Refreshing '+Math.min(i+batch.length,ids.length)+'/'+ids.length)}lastRun={at:new Date().toISOString(),delta:netDelta,compared,baseline,refreshed:done,failed:missing};persist();toast('Updated '+done+' video'+(done===1?'':'s')+(missing?' · '+missing+' unavailable. Saved counts retained.':'.'),!!missing)}finally{refreshing=false;setRefresh();render()}}
+for(const b of document.querySelectorAll('.refresh'))b.onclick=refreshAll;
+$('exportBtn').onclick=()=>{let list=channelRecords(active);if(!list.length)return toast('No videos to export.');const esc=x=>{let v=String(x??'');if(/^[=+@-]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'};const data=[['Channel','Title','URL','Date','Time','Time source','Views','Last view update'],...list.map(r=>[r.channel,r.title,'https://www.youtube.com/watch?v='+r.videoId,r.date,r.time,r.timeSource,r.views,r.updated])];let blob=new Blob(['\uFEFF'+data.map(r=>r.map(esc).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=active.replace(/[^a-z0-9_-]/gi,'-')+'-uploads.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);toast('CSV exported.')};
+loadCloud();
