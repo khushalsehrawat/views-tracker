@@ -83,6 +83,31 @@ try{
  assert.equal((await call('/api/state','GET',undefined,a)).status,401);
  const login=await call('/api/auth/login','POST',{email:a.email,password});assert.equal(login.status,200);const renewed={email:a.email,cookie:login.headers.get('set-cookie').split(';')[0]};
  const restored=(await (await call('/api/state','GET',undefined,renewed)).json()).data;assert.equal(restored.records[0].views,400);assert.deepEqual(restored.records[0].tags,['Editor 1','Comedy']);assert.deepEqual(restored.channelTags,[{channel:'Example',tags:['Campaign A','US']}]);assert.deepEqual(restored.tasks,tagged.tasks);
+ // Exact views are still available when the player omits viewCount.
+ const {parseVideo}=await import('../youtube.js');
+ const player='<script>var ytInitialPlayerResponse = '+JSON.stringify({playabilityStatus:{status:'OK'},videoDetails:{videoId:'abcdefghijk',title:'Test'}})+'</script>';
+ assert.equal(parseVideo(player+'<meta content="742" itemprop="interactionCount">','abcdefghijk').views,742);
+ assert.equal(parseVideo(player+'<meta itemprop="interactionCount" content="0">','abcdefghijk').views,0);
+ const initialData={contents:{twoColumnWatchNextResults:{results:{results:{contents:[{videoPrimaryInfoRenderer:{viewCount:{videoViewCountRenderer:{viewCount:{simpleText:'12,345 views'}}}}}]}}}}};
+ assert.equal(parseVideo(player+'<script>var ytInitialData = '+JSON.stringify(initialData)+'</script>','abcdefghijk').views,12345);
+ assert.equal(parseVideo(player+'<meta itemprop="interactionCount" content="12K">','abcdefghijk').views,undefined);
+ assert.equal(parseVideo(player,'abcdefghijL'),null);
+ assert.equal(parseVideo('<script>var ytInitialPlayerResponse = {"playabilityStatus":{"status":"LOGIN_REQUIRED"}};</script>','abcdefghijk'),null);
+ // The official optional API returns exact counts in a single batch, no key exposed.
+ const originalFetch=globalThis.fetch;let apiCalls=0;
+ process.env.YOUTUBE_API_KEY='test-key-not-a-real-credential';
+ globalThis.fetch=async(input,options)=>{
+  if(String(input).startsWith('https://youtube.googleapis.com/youtube/v3/videos')){
+   apiCalls++;const parsed=new URL(input);assert.equal(parsed.searchParams.get('id'),'abcdefghijk,abcdefghijL');
+   return Response.json({items:[{id:'abcdefghijk',snippet:{title:'Official title',publishedAt:'2026-12-30T08:30:00Z'},statistics:{viewCount:'123456'}},{id:'abcdefghijL',statistics:{viewCount:'0'}}]});
+  }
+  return originalFetch(input,options);
+ };
+ const official=await (await call('/api/views','POST',{ids:['abcdefghijk','abcdefghijL'],mode:'metadata'},renewed)).json();
+ assert.equal(official.source,'youtube-data-api');assert.equal(apiCalls,1);assert.equal(official.items[0].views,123456);assert.equal(official.items[1].views,0);assert.ok(!JSON.stringify(official).includes('test-key-not-a-real-credential'));
+ globalThis.fetch=async(input,options)=>String(input).startsWith('https://youtube.googleapis.com/')?new Response('',{status:403}):originalFetch(input,options);
+ const fallback=await (await call('/api/views','POST',{ids:['abcdefghijk'],mode:'views'},renewed)).json();assert.equal(fallback.source,'public-page');assert.equal(fallback.items[0].views,500);
+ delete process.env.YOUTUBE_API_KEY;globalThis.fetch=originalFetch;
  const adminPage=await realFetch(url+'/admin');assert.equal(adminPage.status,200);assert.match(await adminPage.text(),/Administrator sign in/);
  assert.equal((await call('/api/admin/overview')).status,401);
  assert.equal((await call('/api/admin/overview','GET',undefined,renewed)).status,401);
