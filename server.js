@@ -12,7 +12,7 @@ const databaseUrl=process.env.DATABASE_URL;
 const adminEmail=(process.env.ADMIN_PANEL_EMAIL||'').trim().toLowerCase(),adminPassword=process.env.ADMIN_PANEL_PASSWORD||'';
 const adminConfigured=()=>validEmail(adminEmail)&&adminPassword.length>=12&&adminPassword.length<=256;
 const legacyConfigured=typeof password==='string'&&password.length>=12;
-const emptyState=()=>({records:[],channels:[],channelTags:[],lastRefresh:null,lastRun:null});
+const emptyState=()=>({records:[],channels:[],channelTags:[],tasks:[],lastRefresh:null,lastRun:null});
 const dbConfigured=!!(databaseUrl||(process.env.DB_NAME&&process.env.DB_USER&&process.env.DB_PASSWORD!==undefined));
 let pool,dbInit;
 async function init(){
@@ -183,7 +183,7 @@ app.get('/api/admin/users/:id',async(req,res)=>{
   const [rows]=await pool.execute('SELECT u.id,u.email,u.created_at,s.payload,s.revision FROM ledger_users u LEFT JOIN ledger_user_state s ON s.user_id=u.id WHERE u.id=?',[req.params.id]);
   if(!rows.length)return res.status(404).json({error:'User not found.'});
   const data=adminState(rows[0].payload),user=summarizeUser(rows[0],data);
-  res.json({user,data,revision:rows[0].revision??null});
+  res.json({user,data:data?{...data,tasks:undefined}:null,revision:rows[0].revision??null});
  }catch(e){console.error('Admin user details failed:',e.code||e.name);res.status(503).json({error:'Could not load user details.'})}
 });
 // The only administrator write operation is explicitly deleting one tracked channel.
@@ -212,6 +212,21 @@ function cleanTags(value){
  }
  return result;
 }
+function cleanTasks(value){
+ if(value===undefined)return [];
+ if(!Array.isArray(value)||value.length>500)throw Error('Maximum 500 campaign tasks allowed');
+ const tasks=[],ids=new Set();
+ for(const task of value){
+  if(!task||typeof task.id!=='string'||!/^[a-zA-Z0-9_-]{1,128}$/.test(task.id)||ids.has(task.id)||typeof task.name!=='string'||!task.name.trim()||task.name.trim().length>120||!['todo','doing','done'].includes(task.status))throw Error('Invalid campaign task');
+  let link='';
+  if(task.link!==undefined&&task.link!==''){
+   if(typeof task.link!=='string'||task.link.length>2048)throw Error('Invalid campaign link');
+   try{const url=new URL(task.link.trim());if(!['http:','https:'].includes(url.protocol)||url.username||url.password||!url.hostname)throw Error();link=url.href;if(link.length>2048)throw Error()}catch{throw Error('Enter a valid HTTP or HTTPS campaign link')}
+  }
+  ids.add(task.id);tasks.push({id:task.id,name:task.name.trim(),link,status:task.status,created:finiteCount(task.created)?task.created:Date.now()});
+ }
+ return tasks;
+}
 function cleanState(value){
  if(!value||typeof value!=='object'||!Array.isArray(value.records)||!Array.isArray(value.channels)||value.records.length>5000||value.channels.length>500)throw Error('Invalid tracker data');
  const channels=[...new Set(value.channels.map(c=>text(c,100).trim()).filter(Boolean))],records=[],ids=new Set(),videos=new Set();
@@ -234,7 +249,7 @@ function cleanState(value){
    seen.add(channel.toLowerCase());const tags=cleanTags(entry.tags);if(tags.length)channelTags.push({channel,tags});
   }
  }
- return {channels,channelTags,records,lastRefresh:iso(value.lastRefresh),lastRun};
+ return {channels,channelTags,records,tasks:cleanTasks(value.tasks),lastRefresh:iso(value.lastRefresh),lastRun};
 }
 async function deleteTrackedChannel(req,res,userId,byAdmin=false){
  const channel=req.body?.channel,revision=req.body?.revision;
@@ -253,7 +268,7 @@ async function deleteTrackedChannel(req,res,userId,byAdmin=false){
   if(!result.affectedRows)return res.status(409).json({error:'Records changed. Refresh before confirming deletion again.'});
   const deletedVideos=before-data.records.length;
   if(byAdmin)console.info('Admin channel removal: user ID '+userId+', video records removed '+deletedVideos);
-  res.json({revision:revision+1,data,deletedVideos});
+  res.json({revision:revision+1,data:byAdmin?{...data,tasks:undefined}:data,deletedVideos});
  }catch(e){console.error('Channel removal failed:',e.code||e.name);res.status(503).json({error:'Could not delete channel. No confirmed deletion; refresh and check before retrying.'})}
 }
 app.delete('/api/channels',(req,res)=>deleteTrackedChannel(req,res,req.user.id));

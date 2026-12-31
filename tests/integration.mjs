@@ -55,16 +55,18 @@ try{
  assert.equal((await call('/api/state','GET',undefined,b,url,a.email)).status,409);
  assert.equal((await (await call('/api/state','GET',undefined,b)).json()).data.records.length,0);
  const saved=await (await call('/api/state','GET',undefined,a)).json();assert.equal(saved.revision,1);assert.equal(saved.data.records[0].views,400);
- assert.deepEqual(saved.data.channelTags,[]);assert.deepEqual(saved.data.records[0].tags,[]);
- const tagged={...data,channelTags:[{channel:'example',tags:['  Campaign A  ','US','campaign a']}],records:[{...data.records[0],tags:['Editor 1','Comedy','comedy']}]};
+ assert.deepEqual(saved.data.channelTags,[]);assert.deepEqual(saved.data.tasks,[]);assert.deepEqual(saved.data.records[0].tags,[]);
+ const tagged={...data,tasks:[{id:'campaign-task',name:'Campaign review',link:'https://discord.com/channels/123/456',status:'doing',created:Date.now()}],channelTags:[{channel:'example',tags:['  Campaign A  ','US','campaign a']}],records:[{...data.records[0],tags:['Editor 1','Comedy','comedy']}]};
  const saveTagged=payload=>call('/api/state','PUT',{revision:1,data:payload},a);
  assert.equal((await saveTagged({...tagged,channelTags:[{channel:'unknown',tags:['Private']}]})).status,400);
  assert.equal((await saveTagged({...tagged,records:[{...tagged.records[0],tags:['x'.repeat(41)]}]})).status,400);
+ assert.equal((await saveTagged({...tagged,tasks:[{...tagged.tasks[0],link:'javascript:alert(1)'}]})).status,400);
+ assert.equal((await saveTagged({...tagged,tasks:[{...tagged.tasks[0],status:'unknown'}]})).status,400);
  assert.equal((await saveTagged(tagged)).status,200);
  const savedTags=(await (await call('/api/state','GET',undefined,a)).json()).data;
  assert.deepEqual(savedTags.channelTags,[{channel:'Example',tags:['Campaign A','US']}]);
- assert.deepEqual(savedTags.records[0].tags,['Editor 1','Comedy']);
- assert.deepEqual((await (await call('/api/state','GET',undefined,b)).json()).data.channelTags,[]);
+ assert.deepEqual(savedTags.records[0].tags,['Editor 1','Comedy']);assert.deepEqual(savedTags.tasks,tagged.tasks);
+ const otherState=(await (await call('/api/state','GET',undefined,b)).json()).data;assert.deepEqual(otherState.channelTags,[]);assert.deepEqual(otherState.tasks,[]);
 
  assert.equal((await call('/api/legacy/import','POST',{password:'incorrect'},b)).status,403);
  assert.equal((await call('/api/legacy/import','POST',{password:'legacy-test-password'},b)).status,200);
@@ -75,7 +77,7 @@ try{
  assert.equal((await call('/api/auth/logout','POST',{},a)).status,200);
  assert.equal((await call('/api/state','GET',undefined,a)).status,401);
  const login=await call('/api/auth/login','POST',{email:a.email,password});assert.equal(login.status,200);const renewed={email:a.email,cookie:login.headers.get('set-cookie').split(';')[0]};
- const restored=(await (await call('/api/state','GET',undefined,renewed)).json()).data;assert.equal(restored.records[0].views,400);assert.deepEqual(restored.records[0].tags,['Editor 1','Comedy']);assert.deepEqual(restored.channelTags,[{channel:'Example',tags:['Campaign A','US']}]);
+ const restored=(await (await call('/api/state','GET',undefined,renewed)).json()).data;assert.equal(restored.records[0].views,400);assert.deepEqual(restored.records[0].tags,['Editor 1','Comedy']);assert.deepEqual(restored.channelTags,[{channel:'Example',tags:['Campaign A','US']}]);assert.deepEqual(restored.tasks,tagged.tasks);
  const adminPage=await realFetch(url+'/admin');assert.equal(adminPage.status,200);assert.match(await adminPage.text(),/Administrator sign in/);
  assert.equal((await call('/api/admin/overview')).status,401);
  assert.equal((await call('/api/admin/overview','GET',undefined,renewed)).status,401);
@@ -92,7 +94,7 @@ try{
  const first=(await (await call('/api/admin/overview?search=Example','GET',undefined,admin)).json());
  assert.equal(first.matched,2); // both account emails contain example.com
  const specific=(await (await call('/api/admin/overview?search=Old%20channel','GET',undefined,admin)).json());assert.equal(specific.matched,1);assert.equal(specific.users[0].email,b.email);
- const userDetail=await (await call('/api/admin/users/1','GET',undefined,admin)).json();assert.equal(userDetail.user.email,a.email);assert.equal(userDetail.data.records[0].views,400);assert.deepEqual(userDetail.data.records[0].tags,['Editor 1','Comedy']);assert.ok(!JSON.stringify(userDetail).includes('password_hash'));
+ const userDetail=await (await call('/api/admin/users/1','GET',undefined,admin)).json();assert.equal(userDetail.user.email,a.email);assert.equal(userDetail.data.records[0].views,400);assert.deepEqual(userDetail.data.records[0].tags,['Editor 1','Comedy']);assert.ok(!JSON.stringify(userDetail).includes('password_hash'));assert.equal(userDetail.data.tasks,undefined);
  assert.equal((await call('/api/admin/users/1','DELETE',{},admin)).status,404);
  assert.equal((await call('/api/state','GET',undefined,admin)).status,401);
  assert.equal((await call('/api/admin/users/1/channels','DELETE',{channel:'Example',revision:userDetail.revision},renewed)).status,401);
@@ -106,13 +108,18 @@ try{
  assert.equal((await call('/api/admin/users/1/channels','DELETE',{channel:'Example',revision:aState.revision},admin)).status,409);
  assert.equal((await call('/api/admin/users/1/channels','DELETE',{channel:'Example',revision:aState.revision+1},admin,'https://unrelated.test')).status,403);
  const adminRemoval=await call('/api/admin/users/1/channels','DELETE',{channel:'example',revision:aState.revision+1},admin);assert.equal(adminRemoval.status,200);
- const removal=await adminRemoval.json();assert.equal(removal.deletedVideos,1);assert.deepEqual(removal.data.channels,['Keep me']);assert.equal(removal.data.records[0].views,321);assert.deepEqual(removal.data.channelTags,[{channel:'Keep me',tags:['Keep']}]);assert.equal(removal.data.lastRun,null);assert.equal(removal.data.lastRefresh,'2026-12-30T12:00:00.000Z');
+ const removal=await adminRemoval.json();assert.equal(removal.deletedVideos,1);assert.deepEqual(removal.data.channels,['Keep me']);assert.equal(removal.data.records[0].views,321);assert.equal(removal.data.tasks,undefined);assert.deepEqual(removal.data.channelTags,[{channel:'Keep me',tags:['Keep']}]);assert.equal(removal.data.lastRun,null);assert.equal(removal.data.lastRefresh,'2026-12-30T12:00:00.000Z');
  assert.equal((await call('/api/state','PUT',{revision:aState.revision+1,data:taggedKeep},renewed)).status,409);
- assert.deepEqual((await (await call('/api/state','GET',undefined,renewed)).json()).data.channels,['Keep me']);
+ const retained=(await (await call('/api/state','GET',undefined,renewed)).json()).data;assert.deepEqual(retained.channels,['Keep me']);assert.deepEqual(retained.tasks,tagged.tasks);
  assert.equal((await call('/api/admin/users/1/channels','DELETE',{channel:'Example',revision:removal.revision},admin)).status,404);
  assert.equal((await call('/api/admin/logout','POST',{},admin)).status,200);
  assert.equal((await call('/api/admin/overview','GET',undefined,admin)).status,401);
  const js=await readFile('public/app.js','utf8');
+ const taskHelper=js.slice(js.indexOf('function normalizeTask('),js.indexOf('function canEditTask('));
+ const taskContext=vm.createContext({URL,Date,Number,Error});vm.runInContext(taskHelper,taskContext);
+ assert.equal(taskContext.normalizeTask({id:'test',name:' Campaign ',link:'https://example.com/work',status:'todo'}).name,'Campaign');
+ assert.throws(()=>taskContext.normalizeTask({id:'test',name:'Campaign',link:'javascript:alert(1)',status:'todo'}));
+ assert.throws(()=>taskContext.normalizeTask({id:'test',name:'Campaign',link:'https://user:pass@example.com/work',status:'todo'}));
  const initialHelper=js.slice(js.indexOf('function withInitialViews('),js.indexOf("$('videoForm').onsubmit"));
  const initialContext=vm.createContext({Date,Number,withMetadata:(r,i)=>({...r,title:i.title||r.title})});
  vm.runInContext(initialHelper,initialContext);
@@ -132,6 +139,6 @@ try{
  const fn=js.slice(js.indexOf('async function refreshAll()'),js.indexOf("for(const b of document.querySelectorAll('.refresh'))b.onclick=refreshFromWorkspace;"));
  const context=vm.createContext({records:[{videoId:'a',views:100,tags:['Campaign A']},{videoId:'b',views:null},{videoId:'c',views:200},{videoId:'d',views:10}],refreshing:false,lastRefresh:null,lastRun:null,setRefresh(){},toast(){},persist(){},render(){},request:async()=>[{id:'a',views:150},{id:'b',views:500},{id:'d',views:8}],withMetadata:r=>r,Date,Number,Map,Set,JSON});
  vm.runInContext(fn,context);await context.refreshAll();assert.equal(context.lastRun.delta,48);assert.equal(context.lastRun.compared,2);assert.equal(context.lastRun.baseline,1);assert.equal(context.lastRun.failed,1);assert.equal(context.records[2].views,200);assert.deepEqual(context.records[0].tags,['Campaign A']);
- console.log('PASS: initial view retrieval and baseline, user/admin channel deletion, stale write rejection, channel isolation, admin login, user access denial, admin session revocation, overview totals, admin filter, password isolation, custom tags, input validation, tag persistence, account isolation, signup, password hashing, login, logout, session revocation, isolated state, cross-tab account change, legacy import, revision conflict, origin rejection, view metadata and refresh delta (mock DB).');
+ console.log('PASS: private tasks, safe user links, task retention and account isolation, initial view retrieval and baseline, user/admin channel deletion, stale write rejection, channel isolation, admin login, user access denial, admin session revocation, overview totals, admin filter, password isolation, custom tags, input validation, tag persistence, account isolation, signup, password hashing, login, logout, session revocation, isolated state, cross-tab account change, legacy import, revision conflict, origin rejection, view metadata and refresh delta (mock DB).');
  process.exit(0);
 }catch(e){console.error(e);process.exit(1)}

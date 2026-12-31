@@ -16,6 +16,9 @@ The administration dashboard lists registered users, account signup dates, track
 ## Organize channels and videos with tags
 Add your own comma-separated tags when creating a channel or recording a video. Edit tags later from the channel or video details. Filter channel cards by matching channel or video tags, and filter a channel’s video history by video tag. Labels are account-private, case-insensitive for filtering, and included in JSON backups and CSV exports. Existing records have no tags until edited. Up to 12 tags, 40 characters each, per record or channel. No database migration is required because tags are stored in the existing versioned state payload.
 
+## Tasks and campaigns
+The Tasks navigation item opens a per-account task list. Enter a campaign or work name and optional HTTP/HTTPS link. The list displays an external-link icon instead of the raw URL. Search by task name, filter by status (To do, In progress, Completed), and edit or delete records. Tasks are saved within the existing versioned MySQL payload, included in backup/import, and not exposed through admin account-detail responses. Limit: 500 tasks per account.
+
 ## Channel deletion and fixed refresh
 Users may delete a channel from its card or channel detail; administrators can delete a channel from a selected user’s account. A confirmation identifies the channel and number of videos, and deletion is revision-checked and atomic. Deletion removes saved tracker records only, never actual YouTube content. The fixed refresh action stays visible in both dashboards. User refresh first reloads current saved records and then fetches latest public YouTube view counts. Admin refresh reads current database records. No automatic refresh.
 
