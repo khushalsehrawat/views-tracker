@@ -172,7 +172,8 @@ $('resultCount').textContent=filtered.length+' video'+(filtered.length===1?'':'s
 let rows=$('rows');rows.replaceChildren();for(const r of filtered){let tr=make('tr'),td=make('td'),v=make('div','video'),img=make('img','thumb');img.src='https://i.ytimg.com/vi/'+r.videoId+'/mqdefault.jpg';img.alt='';img.loading='lazy';let detail=make('div'),a=make('a','',r.title||'Untitled video');a.href='https://www.youtube.com/watch?v='+r.videoId;a.target='_blank';a.rel='noopener noreferrer';detail.append(a,make('div','small',r.title?r.videoId:'Title unavailable · '+r.videoId),tagList(r.tags));v.append(img,detail);td.append(v);tr.append(td);td=make('td');td.append(make('div','num',dateText(r.date)),make('div','small',timeText(r.time)),make('div','small',r.timeSource==='youtube'?'YouTube publication time':r.timeSource==='youtube-date'?'YouTube date only':r.timeSource==='logged'?'Logged time (not publish time)':'Recorded upload time'));tr.append(td);
 td=make('td');td.append(make('div','num',Number.isFinite(r.views)?formatNum(r.views):'—'));if(r.unavailable)td.append(make('div','small',Number.isFinite(r.views)?'Saved count · refresh failed':'Refresh unavailable'));else if(Number.isFinite(r.delta)&&r.delta!==0)td.append(make('div','small'+(r.delta>0?' gain':''),(r.delta>0?'+':'')+formatNum(r.delta)+' since refresh'));else td.append(make('div','small',r.updated?'Updated '+stamp(r.updated):'Not fetched'));tr.append(td);
 td=make('td');let acts=make('div','actions');for(const [key,label,fn] of [['edit','Edit details',()=>editVideo(r)],['del','Delete video',()=>{if(confirm('Remove this video from your tracker?')){records=records.filter(x=>x.id!==r.id);persist();render()}}]]){let b=make('button','iconbtn');b.type='button';b.title=label;b.setAttribute('aria-label',label);b.innerHTML=icons[key];b.onclick=fn;acts.append(b)}td.append(acts);tr.append(td);rows.append(tr)}}
-$('homeButton').onclick=$('backButton').onclick=showHome;
+$('backButton').onclick=showHome;
+$('homeButton').onclick=()=>{if(!$('authView').hidden){$('landingHome').scrollIntoView({behavior:'smooth'});return}showHome()};
 $('workspaceDate').textContent=new Intl.DateTimeFormat('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(new Date());
 for(const button of document.querySelectorAll('#workspaceNav button')){
  button.onclick=()=>{
@@ -209,6 +210,14 @@ function authMode(signup){
 }
 $('loginTab').onclick=()=>{if(!authBusy)authMode(false)};
 $('signupTab').onclick=()=>{if(!authBusy)authMode(true)};
+function goToAccount(signup){
+ if(authBusy)return;
+ authMode(signup);$('accessAccount').scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'center'});
+ $('email').focus({preventScroll:true});
+}
+$('navSignup').onclick=$('bottomSignup').onclick=()=>goToAccount(true);
+$('bottomLogin').onclick=()=>goToAccount(false);
+
 function authError(msg){$('authError').textContent=msg;$('authError').hidden=false}
 async function authRequest(path,data){
  const res=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json',...(accountEmail?{'X-Ledger-Account':accountEmail}:{})},body:JSON.stringify(data),cache:'no-store'});
@@ -226,10 +235,10 @@ $('authForm').onsubmit=async e=>{
 };
 async function begin(){
  try{const res=await fetch('/api/auth/me',{cache:'no-store'});
- if(res.status===401){$('authView').hidden=false;status('');authMode(false);return}
+ if(res.status===401){$('authView').hidden=false;$('landingNav').hidden=false;status('');authMode(false);return}
  if(!res.ok)throw Error('Database unavailable');
  const me=await res.json();accountEmail=me.email;$('accountEmail').textContent=me.email;$('accountEmail').hidden=false;$('logout').hidden=false;$('legacyImport').hidden=!me.legacyImportAvailable;await loadCloud()
- }catch(e){$('authView').hidden=false;status('Database unavailable');authError('Cannot connect to your workspace. Try again later.')}
+ }catch(e){$('authView').hidden=false;$('landingNav').hidden=false;status('Database unavailable');authError('Cannot connect to your workspace. Try again later.')}
 }
 $('logout').onclick=async()=>{
  if(saving||pending||refreshing||adding)return toast('Finish your refresh or save before signing out.',true);
