@@ -183,18 +183,20 @@ function normalizeTask(input){
   if(typeof input.link!=='string'||input.link.length>2048)throw Error('Invalid link.');
   try{const url=new URL(input.link.trim());if(!['http:','https:'].includes(url.protocol)||url.username||url.password||!url.hostname||url.href.length>2048)throw Error();link=url.href}catch{throw Error('Enter a valid HTTP or HTTPS link.')}
  }
- return {id:input.id,name:input.name.trim(),link,status:input.status,created:Number.isSafeInteger(input.created)&&input.created>=0?input.created:Date.now()};
+ return {id:input.id,name:input.name.trim(),link,tags:normalizeTags(input.tags),status:input.status,created:Number.isSafeInteger(input.created)&&input.created>=0?input.created:Date.now()};
 }
 function canEditTask(){if(!cloudReady||conflict||reloading||deleting){toast('Wait for the workspace to finish loading or resolve the save conflict.',true);return false}return true}
 function renderTasks(){
  const done=tasks.filter(t=>t.status==='done').length;$('taskProgress').textContent=done+' of '+tasks.length+' complete';
- const query=fold($('taskSearch').value),filter=$('taskStatusFilter').value;
- const visible=tasks.filter(t=>(filter==='all'||t.status===filter)&&(!query||fold(t.name).includes(query))).sort((a,b)=>(a.status==='done')-(b.status==='done')||b.created-a.created);
+ tagOptions($('taskTagFilter'),tasks.flatMap(t=>t.tags||[]));
+ const query=fold($('taskSearch').value),filter=$('taskStatusFilter').value,tag=$('taskTagFilter').value;
+ const visible=tasks.filter(t=>(filter==='all'||t.status===filter)&&matchesTag(t.tags,tag)&&(!query||fold([t.name,...(t.tags||[])].join(' ')).includes(query))).sort((a,b)=>(a.status==='done')-(b.status==='done')||b.created-a.created);
  $('taskTable').hidden=!visible.length;$('taskEmpty').hidden=!!visible.length;
- $('taskEmpty').replaceChildren(make('strong','',tasks.length?'No matching tasks':'No tasks yet'),document.createTextNode(tasks.length?'Try a different search or status.':'Add your first campaign or work item.'));
+ $('taskEmpty').replaceChildren(make('strong','',tasks.length?'No matching tasks':'No tasks yet'),document.createTextNode(tasks.length?'Try a different search, status or tag.':'Add your first campaign or work item.'));
  const rows=$('taskRows');rows.replaceChildren();
  for(const task of visible){
-  const row=make('tr'),name=make('td','task-name',task.name),statusCell=make('td'),selection=make('select','task-status');
+  const row=make('tr'),name=make('td','task-name'),statusCell=make('td'),selection=make('select','task-status');
+  name.append(make('div','task-title',task.name),tagList(task.tags));
   selection.setAttribute('aria-label','Status for '+task.name);selection.dataset.status=task.status;
   for(const key of ['todo','doing','done'])selection.append(new Option(taskStatuses[key],key));
   selection.value=task.status;selection.onchange=()=>{if(!canEditTask()){selection.value=task.status;return}tasks=tasks.map(t=>t.id===task.id?{...t,status:selection.value}:t);persist();renderTasks()};statusCell.append(selection);
@@ -210,20 +212,20 @@ $('taskForm').onsubmit=event=>{
  event.preventDefault();if(!canEditTask())return;$('taskError').hidden=true;
  try{
   if(tasks.length>=500)throw Error('Maximum 500 campaign tasks allowed.');
-  const task=normalizeTask({id:crypto.randomUUID(),name:$('taskName').value,link:$('taskLink').value.trim(),status:'todo',created:Date.now()});
-  tasks.push(task);persist();$('taskName').value='';$('taskLink').value='';$('taskSearch').value='';$('taskStatusFilter').value='all';renderTasks();toast('Task added.');
+  const task=normalizeTask({id:crypto.randomUUID(),name:$('taskName').value,link:$('taskLink').value.trim(),tags:parseTags($('taskTags').value),status:'todo',created:Date.now()});
+  tasks.push(task);persist();$('taskName').value='';$('taskLink').value='';$('taskTags').value='';$('taskSearch').value='';$('taskStatusFilter').value='all';$('taskTagFilter').value='';renderTasks();toast('Task added.');
  }catch(e){$('taskError').textContent=e.message;$('taskError').hidden=false}
 };
 let taskEditing=null;
 function editTask(task){
- if(!canEditTask())return;taskEditing=task.id;$('taskEditName').value=task.name;$('taskEditLink').value=task.link;$('taskEditStatus').value=task.status;$('taskEditError').hidden=true;$('taskEditDialog').showModal();
+ if(!canEditTask())return;taskEditing=task.id;$('taskEditName').value=task.name;$('taskEditLink').value=task.link;$('taskEditTags').value=(task.tags||[]).join(', ');$('taskEditStatus').value=task.status;$('taskEditError').hidden=true;$('taskEditDialog').showModal();
 }
 $('cancelTaskEdit').onclick=()=>$('taskEditDialog').close();
 $('taskEditForm').onsubmit=event=>{
  event.preventDefault();if(!canEditTask())return;$('taskEditError').hidden=true;
- try{const old=tasks.find(t=>t.id===taskEditing);if(!old)throw Error('Task no longer exists.');const updated=normalizeTask({...old,name:$('taskEditName').value,link:$('taskEditLink').value.trim(),status:$('taskEditStatus').value});tasks=tasks.map(t=>t.id===updated.id?updated:t);persist();$('taskEditDialog').close();renderTasks();toast('Task updated.')}catch(e){$('taskEditError').textContent=e.message;$('taskEditError').hidden=false}
+ try{const old=tasks.find(t=>t.id===taskEditing);if(!old)throw Error('Task no longer exists.');const updated=normalizeTask({...old,name:$('taskEditName').value,link:$('taskEditLink').value.trim(),tags:parseTags($('taskEditTags').value),status:$('taskEditStatus').value});tasks=tasks.map(t=>t.id===updated.id?updated:t);persist();$('taskEditDialog').close();renderTasks();toast('Task updated.')}catch(e){$('taskEditError').textContent=e.message;$('taskEditError').hidden=false}
 };
-$('taskSearch').oninput=renderTasks;$('taskStatusFilter').onchange=renderTasks;
+$('taskSearch').oninput=renderTasks;$('taskStatusFilter').onchange=renderTasks;$('taskTagFilter').onchange=renderTasks;
 function backupRecords(){const data={version:3,...snapshot()};const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='upload-ledger-backup-'+dateKey()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);toast('Backup downloaded.')}
 $('backupBtn').onclick=backupRecords;
 function render(){const today=dateKey();$('totalChannels').textContent=channels.length;$('homeToday').textContent=records.filter(r=>r.date===today).length;$('homeVideos').textContent=records.length;const allKnown=records.filter(r=>Number.isSafeInteger(r.views)&&r.views>=0);$('homeViews').textContent=allKnown.length?formatNum(allKnown.reduce((sum,r)=>sum+r.views,0)):'—';$('homeViewCoverage').textContent=records.length?allKnown.length+' of '+records.length+' videos with counts':'Add a video to see views';$('channelCount').textContent=channels.length+' channel'+(channels.length===1?'':'s');$('channelEmpty').hidden=channels.length>0;$('homeRefresh').textContent=lastRefresh?'Last successful view refresh: '+stamp(lastRefresh):'No view refresh yet.';

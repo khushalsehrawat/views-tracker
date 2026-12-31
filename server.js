@@ -272,7 +272,7 @@ function cleanTasks(value){
    if(typeof task.link!=='string'||task.link.length>2048)throw Error('Invalid campaign link');
    try{const url=new URL(task.link.trim());if(!['http:','https:'].includes(url.protocol)||url.username||url.password||!url.hostname)throw Error();link=url.href;if(link.length>2048)throw Error()}catch{throw Error('Enter a valid HTTP or HTTPS campaign link')}
   }
-  ids.add(task.id);tasks.push({id:task.id,name:task.name.trim(),link,status:task.status,created:finiteCount(task.created)?task.created:Date.now()});
+  ids.add(task.id);tasks.push({id:task.id,name:task.name.trim(),link,tags:cleanTags(task.tags),status:task.status,created:finiteCount(task.created)?task.created:Date.now()});
  }
  return tasks;
 }
