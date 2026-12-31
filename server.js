@@ -12,7 +12,7 @@ const databaseUrl=process.env.DATABASE_URL;
 const adminEmail=(process.env.ADMIN_PANEL_EMAIL||'').trim().toLowerCase(),adminPassword=process.env.ADMIN_PANEL_PASSWORD||'';
 const adminConfigured=()=>validEmail(adminEmail)&&adminPassword.length>=12&&adminPassword.length<=256;
 const legacyConfigured=typeof password==='string'&&password.length>=12;
-const emptyState=()=>({records:[],channels:[],channelTags:[],tasks:[],dailyTasks:[],lastRefresh:null,lastRun:null});
+const emptyState=()=>({records:[],channels:[],channelTags:[],tasks:[],dailyTasks:[],channelDailyTasks:[],lastRefresh:null,lastRun:null});
 const dbConfigured=!!(databaseUrl||(process.env.DB_NAME&&process.env.DB_USER&&process.env.DB_PASSWORD!==undefined));
 let pool,dbInit;
 async function init(){
@@ -210,7 +210,7 @@ app.get('/api/admin/users/:id',async(req,res)=>{
   const [rows]=await pool.execute('SELECT u.id,u.email,u.created_at,s.payload,s.revision FROM ledger_users u LEFT JOIN ledger_user_state s ON s.user_id=u.id WHERE u.id=?',[req.params.id]);
   if(!rows.length)return res.status(404).json({error:'User not found.'});
   const data=adminState(rows[0].payload),user=summarizeUser(rows[0],data);
-  res.json({user,data:data?{...data,tasks:undefined,dailyTasks:undefined}:null,revision:rows[0].revision??null});
+  res.json({user,data:data?{...data,tasks:undefined,dailyTasks:undefined,channelDailyTasks:undefined}:null,revision:rows[0].revision??null});
  }catch(e){console.error('Admin user details failed:',e.code||e.name);res.status(503).json({error:'Could not load user details.'})}
 });
 // Administrator channel deletion is scoped to one selected account.
@@ -289,6 +289,21 @@ function cleanDailyTasks(value){
  }
  return result.sort((a,b)=>a.date.localeCompare(b.date));
 }
+function cleanChannelDailyTasks(value,channels){
+ if(value===undefined||value===null)return [];
+ if(!Array.isArray(value)||value.length>10000)throw Error('Invalid channel daily checklist');
+ const canonical=new Map(channels.map(name=>[name.trim().toLowerCase(),name])),seen=new Set(),result=[];
+ for(const item of value){
+  if(!item||typeof item.channel!=='string')throw Error('Invalid checklist channel');
+  const channel=canonical.get(item.channel.trim().toLowerCase());
+  if(!channel)throw Error('Checklist channel does not exist');
+  const checked=cleanDailyTasks([{date:item.date,made:item.made,uploaded:item.uploaded}]);
+  const key=JSON.stringify([channel.toLowerCase(),item.date]);
+  if(seen.has(key))throw Error('Duplicate channel checklist date');
+  seen.add(key);if(checked.length)result.push({channel,...checked[0]});
+ }
+ return result.sort((a,b)=>a.date.localeCompare(b.date)||a.channel.localeCompare(b.channel));
+}
 function cleanState(value){
  if(!value||typeof value!=='object'||!Array.isArray(value.records)||!Array.isArray(value.channels)||value.records.length>5000||value.channels.length>500)throw Error('Invalid tracker data');
  const channels=[...new Set(value.channels.map(c=>text(c,100).trim()).filter(Boolean))],records=[],ids=new Set(),videos=new Set();
@@ -311,7 +326,7 @@ function cleanState(value){
    seen.add(channel.toLowerCase());const tags=cleanTags(entry.tags);if(tags.length)channelTags.push({channel,tags});
   }
  }
- return {channels,channelTags,records,tasks:cleanTasks(value.tasks),dailyTasks:cleanDailyTasks(value.dailyTasks),lastRefresh:iso(value.lastRefresh),lastRun};
+ return {channels,channelTags,records,tasks:cleanTasks(value.tasks),dailyTasks:cleanDailyTasks(value.dailyTasks),channelDailyTasks:cleanChannelDailyTasks(value.channelDailyTasks,channels),lastRefresh:iso(value.lastRefresh),lastRun};
 }
 async function deleteTrackedChannel(req,res,userId,byAdmin=false){
  const channel=req.body?.channel,revision=req.body?.revision;
@@ -323,14 +338,14 @@ async function deleteTrackedChannel(req,res,userId,byAdmin=false){
   const data=cleanState(JSON.parse(rows[0].payload)),key=channel.trim().toLowerCase();
   const matches=name=>name.trim().toLowerCase()===key;
   if(!data.channels.some(matches))return res.status(404).json({error:'Channel no longer exists.'});
-  const before=data.records.length;data.channels=data.channels.filter(name=>!matches(name));data.records=data.records.filter(record=>!matches(record.channel));data.channelTags=data.channelTags.filter(entry=>!matches(entry.channel));
+  const before=data.records.length;data.channels=data.channels.filter(name=>!matches(name));data.records=data.records.filter(record=>!matches(record.channel));data.channelTags=data.channelTags.filter(entry=>!matches(entry.channel));data.channelDailyTasks=data.channelDailyTasks.filter(entry=>!matches(entry.channel));
   // A prior whole-account refresh result may include the deleted videos.
   data.lastRun=null;data.lastRefresh=data.records.reduce((latest,r)=>r.updated&&(!latest||r.updated>latest)?r.updated:latest,null);
   const [result]=await pool.execute('UPDATE ledger_user_state SET revision=revision+1,payload=? WHERE user_id=? AND revision=?',[JSON.stringify(data),userId,revision]);
   if(!result.affectedRows)return res.status(409).json({error:'Records changed. Refresh before confirming deletion again.'});
   const deletedVideos=before-data.records.length;
   if(byAdmin)console.info('Admin channel removal: user ID '+userId+', video records removed '+deletedVideos);
-  res.json({revision:revision+1,data:byAdmin?{...data,tasks:undefined,dailyTasks:undefined}:data,deletedVideos});
+  res.json({revision:revision+1,data:byAdmin?{...data,tasks:undefined,dailyTasks:undefined,channelDailyTasks:undefined}:data,deletedVideos});
  }catch(e){console.error('Channel removal failed:',e.code||e.name);res.status(503).json({error:'Could not delete channel. No confirmed deletion; refresh and check before retrying.'})}
 }
 app.delete('/api/channels',(req,res)=>deleteTrackedChannel(req,res,req.user.id));

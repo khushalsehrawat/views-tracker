@@ -364,3 +364,31 @@ dialog::backdrop{background:#17271b65}
 .matrix-time{font-size:11px;color:var(--green);padding:3px 0;white-space:nowrap;text-decoration:underline;text-underline-offset:2px}
 .matrix-note{line-height:1.5;margin-top:12px}
 @media(max-width:650px){.channel-matrix-panel{padding:15px}.matrix-heading{align-items:flex-start}.matrix-controls{width:100%}.channel-matrix th:first-child{min-width:118px;max-width:130px;width:130px}.channel-matrix th,.channel-matrix td{min-width:100px;padding:8px 6px}.matrix-scroll{max-height:500px}}
+
+/* Daily and monthly channel checklist, within Daily tasks */
+.daily-mode{display:flex;gap:5px;padding:4px;background:#f1e9df;border:1px solid var(--line);border-radius:10px;flex-shrink:0}
+.daily-mode .button{min-width:88px}
+.daily-month-nav{flex-wrap:wrap}
+.daily-month-nav input{width:155px;max-width:100%}
+.daily-channel-table{min-width:620px;table-layout:auto;width:100%}
+.daily-channel-table th:first-child{width:24%;min-width:140px;max-width:190px;overflow-wrap:anywhere}
+.daily-channel-table th,.daily-channel-table td{vertical-align:middle}
+.daily-channel-table .daily-channel-name{text-align:left;font-size:13px}
+.checklist-publications{display:flex;flex-direction:column;gap:3px;align-items:center;min-width:100px}
+.checklist-video-count{color:var(--green);font-size:12px;white-space:nowrap}
+.checklist-views,.checklist-no-video{color:var(--muted);font-size:11px;white-space:nowrap}
+.monthly-channel-scroll{overflow:auto;max-height:620px;border:1px solid var(--line);border-radius:8px}
+.monthly-channel-scroll .daily-channel-table{width:max-content;min-width:100%;border-collapse:separate;border-spacing:0;table-layout:auto}
+.monthly-channel-scroll .daily-channel-table th,.monthly-channel-scroll .daily-channel-table td{min-width:112px;border-right:1px solid var(--line);padding:9px 7px}
+.monthly-channel-scroll thead th{position:sticky;top:0;background:#f4efe7;z-index:2;white-space:nowrap}
+.monthly-channel-scroll .daily-channel-name{position:sticky;left:0;z-index:1;background:#fffefa;width:150px;min-width:150px;max-width:175px;overflow-wrap:anywhere;white-space:normal}
+.monthly-channel-scroll thead .daily-channel-name{z-index:3;background:#f4efe7}
+.monthly-weekday{display:block;font-size:11px;color:var(--muted)}
+.monthly-marks{display:flex;justify-content:center;gap:8px;margin-bottom:8px}
+.monthly-mark{display:flex;flex-direction:column;align-items:center;gap:4px}
+.monthly-mark small{font-size:10px;color:var(--muted);font-weight:650;white-space:nowrap}
+.monthly-mark .daily-check{width:29px;height:29px;font-size:19px}
+.legacy-daily-panel{margin-top:20px;padding:17px 22px}
+.legacy-daily-panel summary{font-weight:650;cursor:pointer;color:var(--terra)}
+.legacy-daily-panel p{font-size:13px;color:var(--muted);padding:12px 0}
+@media(max-width:700px){.daily-task-heading{flex-wrap:wrap}.daily-mode{flex:1}.daily-mode .button{flex:1}.daily-month-nav h2{font-size:18px}.daily-month-nav input{width:100%}.daily-checklist-wrap{overflow-x:auto}.daily-channel-table{min-width:530px}.monthly-channel-scroll .daily-channel-name{min-width:110px;max-width:130px;width:120px}.monthly-channel-scroll .daily-channel-table td,.monthly-channel-scroll .daily-channel-table th{min-width:106px}}

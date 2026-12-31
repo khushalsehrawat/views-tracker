@@ -60,8 +60,8 @@ try{
  assert.equal((await call('/api/state','GET',undefined,b,url,a.email)).status,409);
  assert.equal((await (await call('/api/state','GET',undefined,b)).json()).data.records.length,0);
  const saved=await (await call('/api/state','GET',undefined,a)).json();assert.equal(saved.revision,1);assert.equal(saved.data.records[0].views,400);assert.equal(saved.data.records[0].publishedAt,'2026-12-30T08:30:00.000Z');
- assert.deepEqual(saved.data.channelTags,[]);assert.deepEqual(saved.data.tasks,[]);assert.deepEqual(saved.data.dailyTasks,[]);assert.deepEqual(saved.data.records[0].tags,[]);
- const tagged={...data,dailyTasks:[{date:'2026-12-30',made:true,uploaded:false},{date:'2026-12-31',made:true,uploaded:true}],tasks:[{id:'campaign-task',name:'Campaign review',link:'https://discord.com/channels/123/456',tags:['US','Comedy','High priority'],status:'doing',created:Date.now()}],channelTags:[{channel:'example',tags:['  Campaign A  ','US','campaign a']}],records:[{...data.records[0],tags:['Editor 1','Comedy','comedy']}]};
+ assert.deepEqual(saved.data.channelTags,[]);assert.deepEqual(saved.data.tasks,[]);assert.deepEqual(saved.data.dailyTasks,[]);assert.deepEqual(saved.data.channelDailyTasks,[]);assert.deepEqual(saved.data.records[0].tags,[]);
+ const tagged={...data,channelDailyTasks:[{channel:'Example',date:'2026-12-30',made:true,uploaded:false}],dailyTasks:[{date:'2026-12-30',made:true,uploaded:false},{date:'2026-12-31',made:true,uploaded:true}],tasks:[{id:'campaign-task',name:'Campaign review',link:'https://discord.com/channels/123/456',tags:['US','Comedy','High priority'],status:'doing',created:Date.now()}],channelTags:[{channel:'example',tags:['  Campaign A  ','US','campaign a']}],records:[{...data.records[0],tags:['Editor 1','Comedy','comedy']}]};
  const saveTagged=payload=>call('/api/state','PUT',{revision:1,data:payload},a);
  assert.equal((await saveTagged({...tagged,channelTags:[{channel:'unknown',tags:['Private']}]})).status,400);
  assert.equal((await saveTagged({...tagged,records:[{...tagged.records[0],tags:['x'.repeat(41)]}]})).status,400);
@@ -70,13 +70,17 @@ try{
  assert.equal((await saveTagged({...tagged,dailyTasks:[{date:'2026-02-30',made:true,uploaded:false}]})).status,400);
  assert.equal((await saveTagged({...tagged,dailyTasks:[{date:'2026-12-30',made:'yes',uploaded:false}]})).status,400);
  assert.equal((await saveTagged({...tagged,dailyTasks:[tagged.dailyTasks[0],tagged.dailyTasks[0]]})).status,400);
+ assert.equal((await saveTagged({...tagged,channelDailyTasks:[{channel:'Unknown',date:'2026-12-30',made:true,uploaded:true}]})).status,400);
+ assert.equal((await saveTagged({...tagged,channelDailyTasks:[tagged.channelDailyTasks[0],{...tagged.channelDailyTasks[0],channel:'example'}]})).status,400);
+ assert.equal((await saveTagged({...tagged,channelDailyTasks:[{...tagged.channelDailyTasks[0],date:'2026-02-30'}]})).status,400);
+
  assert.equal((await saveTagged({...tagged,tasks:[{...tagged.tasks[0],tags:['x'.repeat(41)]}]})).status,400);
  assert.equal((await saveTagged({...tagged,tasks:[{...tagged.tasks[0],tags:Array.from({length:13},(_,i)=>'Tag '+i)}]})).status,400);
  assert.equal((await saveTagged({...tagged,tasks:[{...tagged.tasks[0],tags:[' US ','Comedy','us','High priority']}]})).status,200);
  const savedTags=(await (await call('/api/state','GET',undefined,a)).json()).data;
  assert.deepEqual(savedTags.channelTags,[{channel:'Example',tags:['Campaign A','US']}]);
- assert.deepEqual(savedTags.records[0].tags,['Editor 1','Comedy']);assert.deepEqual(savedTags.tasks,tagged.tasks);assert.deepEqual(savedTags.dailyTasks,tagged.dailyTasks);
- const otherState=(await (await call('/api/state','GET',undefined,b)).json()).data;assert.deepEqual(otherState.channelTags,[]);assert.deepEqual(otherState.tasks,[]);assert.deepEqual(otherState.dailyTasks,[]);
+ assert.deepEqual(savedTags.records[0].tags,['Editor 1','Comedy']);assert.deepEqual(savedTags.tasks,tagged.tasks);assert.deepEqual(savedTags.dailyTasks,tagged.dailyTasks);assert.deepEqual(savedTags.channelDailyTasks,tagged.channelDailyTasks);
+ const otherState=(await (await call('/api/state','GET',undefined,b)).json()).data;assert.deepEqual(otherState.channelTags,[]);assert.deepEqual(otherState.tasks,[]);assert.deepEqual(otherState.dailyTasks,[]);assert.deepEqual(otherState.channelDailyTasks,[]);
 
  assert.equal((await call('/api/legacy/import','POST',{password:'incorrect'},b)).status,403);
  assert.equal((await call('/api/legacy/import','POST',{password:'legacy-test-password'},b)).status,200);
@@ -87,7 +91,7 @@ try{
  assert.equal((await call('/api/auth/logout','POST',{},a)).status,200);
  assert.equal((await call('/api/state','GET',undefined,a)).status,401);
  const login=await call('/api/auth/login','POST',{email:a.email,password});assert.equal(login.status,200);const renewed={email:a.email,cookie:login.headers.get('set-cookie').split(';')[0]};
- const restored=(await (await call('/api/state','GET',undefined,renewed)).json()).data;assert.equal(restored.records[0].views,400);assert.deepEqual(restored.records[0].tags,['Editor 1','Comedy']);assert.deepEqual(restored.channelTags,[{channel:'Example',tags:['Campaign A','US']}]);assert.deepEqual(restored.tasks,tagged.tasks);assert.deepEqual(restored.dailyTasks,tagged.dailyTasks);
+ const restored=(await (await call('/api/state','GET',undefined,renewed)).json()).data;assert.equal(restored.records[0].views,400);assert.deepEqual(restored.records[0].tags,['Editor 1','Comedy']);assert.deepEqual(restored.channelTags,[{channel:'Example',tags:['Campaign A','US']}]);assert.deepEqual(restored.tasks,tagged.tasks);assert.deepEqual(restored.dailyTasks,tagged.dailyTasks);assert.deepEqual(restored.channelDailyTasks,tagged.channelDailyTasks);
  // Exact views are still available when the player omits viewCount.
  const {parseVideo}=await import('../youtube.js');
  const player='<script>var ytInitialPlayerResponse = '+JSON.stringify({playabilityStatus:{status:'OK'},videoDetails:{videoId:'abcdefghijk',title:'Test'}})+'</script>';
@@ -129,7 +133,7 @@ try{
  const first=(await (await call('/api/admin/overview?search=Example','GET',undefined,admin)).json());
  assert.equal(first.matched,2); // both account emails contain example.com
  const specific=(await (await call('/api/admin/overview?search=Old%20channel','GET',undefined,admin)).json());assert.equal(specific.matched,1);assert.equal(specific.users[0].email,b.email);
- const userDetail=await (await call('/api/admin/users/1','GET',undefined,admin)).json();assert.equal(userDetail.user.email,a.email);assert.equal(userDetail.data.records[0].views,400);assert.deepEqual(userDetail.data.records[0].tags,['Editor 1','Comedy']);assert.ok(!JSON.stringify(userDetail).includes('password_hash'));assert.equal(userDetail.data.tasks,undefined);assert.equal(userDetail.data.dailyTasks,undefined);
+ const userDetail=await (await call('/api/admin/users/1','GET',undefined,admin)).json();assert.equal(userDetail.user.email,a.email);assert.equal(userDetail.data.records[0].views,400);assert.deepEqual(userDetail.data.records[0].tags,['Editor 1','Comedy']);assert.ok(!JSON.stringify(userDetail).includes('password_hash'));assert.equal(userDetail.data.tasks,undefined);assert.equal(userDetail.data.dailyTasks,undefined);assert.equal(userDetail.data.channelDailyTasks,undefined);
  assert.equal((await call('/api/admin/users/1','DELETE',{},admin)).status,404);
  assert.equal((await call('/api/state','GET',undefined,admin)).status,401);
  assert.equal((await call('/api/admin/users/1/channels','DELETE',{channel:'Example',revision:userDetail.revision},renewed)).status,401);
@@ -138,14 +142,15 @@ try{
  assert.equal((await call('/api/channels','DELETE',{channel:'Old channel',revision:1},b,'https://unrelated.test')).status,403);
  const userRemoved=await (await call('/api/channels','DELETE',{channel:'Old channel',revision:1},b)).json();assert.equal(userRemoved.deletedVideos,0);assert.deepEqual(userRemoved.data.channels,[]);
  const aState=await (await call('/api/state','GET',undefined,renewed)).json();
- const taggedKeep={...aState.data,channels:['Example','Keep me'],channelTags:[...aState.data.channelTags,{channel:'Keep me',tags:['Keep']}],records:[...aState.data.records,{...aState.data.records[0],id:'keep-id',videoId:'abcdefghijL',channel:'Keep me',views:321,updated:'2026-12-30T12:00:00Z'}],lastRun:{at:'2026-12-30T12:00:00Z',delta:10,compared:1,baseline:0,refreshed:1,failed:0}};
+ const keepCheck={channel:'Keep me',date:'2026-12-31',made:true,uploaded:true};
+ const taggedKeep={...aState.data,channelDailyTasks:[...aState.data.channelDailyTasks,keepCheck],channels:['Example','Keep me'],channelTags:[...aState.data.channelTags,{channel:'Keep me',tags:['Keep']}],records:[...aState.data.records,{...aState.data.records[0],id:'keep-id',videoId:'abcdefghijL',channel:'Keep me',views:321,updated:'2026-12-30T12:00:00Z'}],lastRun:{at:'2026-12-30T12:00:00Z',delta:10,compared:1,baseline:0,refreshed:1,failed:0}};
  assert.equal((await call('/api/state','PUT',{revision:aState.revision,data:taggedKeep},renewed)).status,200);
  assert.equal((await call('/api/admin/users/1/channels','DELETE',{channel:'Example',revision:aState.revision},admin)).status,409);
  assert.equal((await call('/api/admin/users/1/channels','DELETE',{channel:'Example',revision:aState.revision+1},admin,'https://unrelated.test')).status,403);
  const adminRemoval=await call('/api/admin/users/1/channels','DELETE',{channel:'example',revision:aState.revision+1},admin);assert.equal(adminRemoval.status,200);
  const removal=await adminRemoval.json();assert.equal(removal.deletedVideos,1);assert.deepEqual(removal.data.channels,['Keep me']);assert.equal(removal.data.records[0].views,321);assert.equal(removal.data.tasks,undefined);assert.deepEqual(removal.data.channelTags,[{channel:'Keep me',tags:['Keep']}]);assert.equal(removal.data.lastRun,null);assert.equal(removal.data.lastRefresh,'2026-12-30T12:00:00.000Z');
  assert.equal((await call('/api/state','PUT',{revision:aState.revision+1,data:taggedKeep},renewed)).status,409);
- const retained=(await (await call('/api/state','GET',undefined,renewed)).json()).data;assert.deepEqual(retained.channels,['Keep me']);assert.deepEqual(retained.tasks,tagged.tasks);assert.deepEqual(retained.dailyTasks,tagged.dailyTasks);
+ const retained=(await (await call('/api/state','GET',undefined,renewed)).json()).data;assert.deepEqual(retained.channels,['Keep me']);assert.deepEqual(retained.tasks,tagged.tasks);assert.deepEqual(retained.dailyTasks,tagged.dailyTasks);assert.deepEqual(retained.channelDailyTasks,[keepCheck]);
  assert.equal((await call('/api/admin/users/1/channels','DELETE',{channel:'Example',revision:removal.revision},admin)).status,404);
  const resetPath='/api/admin/users/1/password',newPassword='NewTest5678',resetBody={newPassword,confirmPassword:newPassword,administratorPassword:'admin-test-only-password'};
  assert.equal((await call(resetPath,'POST',resetBody)).status,401);
@@ -204,6 +209,28 @@ try{
  assert.equal(dayRows.length,31);assert.equal(dayRows[0].status,'Complete');assert.equal(dayRows[1].status,'Missed');assert.equal(dayRows[1].made,true);assert.equal(dayRows[2].status,'Pending');assert.equal(dayRows[3].status,'Upcoming');
  assert.equal(dayContext.dailyMonthRows(2026,11,[],'2026-12-04')[2].status,'Missed');
  assert.equal(dayContext.dailyMonthRows(2028,1,[],'2028-02-15').length,29);
+ const channelHelper=js.slice(js.indexOf('function channelDayKey('),js.indexOf('function channelCheck('));
+ const channelContext=vm.createContext({Map,JSON,fold:s=>String(s).trim().toLowerCase()});vm.runInContext(channelHelper,channelContext);
+ const perChannel=channelContext.channelChecklistRows(['Example','Other'],['2026-12-30','2026-12-31','2027-01-01'],[{channel:'example',date:'2026-12-30',made:true,uploaded:false}],'2026-12-31');
+ assert.equal(perChannel[0].days[0].made,true);assert.equal(perChannel[0].days[0].status,'Missed');assert.equal(perChannel[1].days[0].made,false);assert.equal(perChannel[1].days[1].status,'Pending');assert.equal(perChannel[0].days[2].status,'Upcoming');
+ // Exercise the actual Daily/Monthly rendering and toggle handler with a small DOM fixture.
+ const controlNodes=new Map();
+ function el(tag='div',cls='',txt=''){return {tag,cls,textContent:String(txt??''),children:[],classList:{toggle(){}},attrs:{},scrollLeft:0,append(...nodes){this.children.push(...nodes)},replaceChildren(...nodes){this.children=nodes},setAttribute(k,v){this.attrs[k]=v},focus(){}}}
+ const getEl=id=>{if(!controlNodes.has(id))controlNodes.set(id,el());return controlNodes.get(id)};
+ const todayKey='2026-12-31';let saves=0;
+ const fixtureRecords=[{channel:'Example',date:todayKey,time:'14:00',timeSource:'youtube-api',videoId:'abcdefghijk',views:789,title:'Test video'}];
+ const dailyRenderContext=vm.createContext({Date,Map,Set,Number,JSON,Intl,encodeURIComponent,fold:s=>String(s).trim().toLowerCase(),$ :getEl,make:el,channels:['Example','Other'],records:fixtureRecords,dailyTasks:[],channelDailyTasks:[],dailyMonth:new Date(2026,11,1),dailyMode:'day',dailySelected:todayKey,dateKey:d=>d?[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-'):todayKey,dateText:s=>s,timeText:s=>s,formatNum:n=>String(n),canEditTask:()=>true,persist:()=>{saves++},toast(){}});
+ vm.runInContext(dayHelper+js.slice(js.indexOf('function matrixGroups('),js.indexOf('function renderChannelMatrix('))+js.slice(js.indexOf('function channelDayKey('),js.indexOf('function selectDailyDate(')),dailyRenderContext);
+ vm.runInContext('renderDailyTasks()',dailyRenderContext);
+ assert.equal(getEl('dailyTaskHead').children.length,5);assert.equal(getEl('dailyTaskRows').children.length,2);
+ const firstCheck=getEl('dailyTaskRows').children[0].children[1].children[0];assert.equal(firstCheck.attrs['aria-pressed'],'false');firstCheck.onclick();assert.equal(saves,1);assert.equal(dailyRenderContext.channelDailyTasks[0].channel,'Example');assert.equal(dailyRenderContext.channelDailyTasks[0].made,true);
+ assert.match(JSON.stringify(getEl('dailyTaskRows').children),/789 views/);
+ vm.runInContext("dailyMode='month';renderDailyTasks()",dailyRenderContext);
+ assert.equal(getEl('dailyTaskHead').children.length,32);assert.equal(getEl('dailyTaskRows').children[0].children.length,32);
+ assert.equal(getEl('dailyTaskRows').children[0].children[30].children[0].children[0].children[1].textContent,'×');
+ assert.equal(getEl('dailyTaskRows').children[0].children[31].children[0].children[0].children[1].textContent,'✓');
+ const dailyHtml=await readFile('public/index.html','utf8');assert.match(dailyHtml,/id="dailyModeDay"/);assert.match(dailyHtml,/id="dailyModeMonth"/);assert.match(dailyHtml,/id="dailyTaskHead"/);
+
  const taskHelper=js.slice(js.indexOf('function normalizeTask('),js.indexOf('function canEditTask('));
  const taskContext=vm.createContext({URL,Date,Number,Error});vm.runInContext(js.slice(js.indexOf('const fold='),js.indexOf('const tagsForChannel=')),taskContext);vm.runInContext(taskHelper,taskContext);
  assert.equal(taskContext.normalizeTask({id:'test',name:' Campaign ',link:'https://example.com/work',status:'todo'}).name,'Campaign');

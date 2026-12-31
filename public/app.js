@@ -1,6 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id);
-let records=[],channels=[],channelTags=[],tasks=[],dailyTasks=[],lastRefresh=null,lastRun=null,active=null,editing=null,refreshing=false,adding=false,reloading=false,deleting=false,toastTimer;
+let records=[],channels=[],channelTags=[],tasks=[],dailyTasks=[],channelDailyTasks=[],lastRefresh=null,lastRun=null,active=null,editing=null,refreshing=false,adding=false,reloading=false,deleting=false,toastTimer;
 const fold=s=>String(s).trim().toLowerCase();
 function normalizeTags(values){
  if(values==null)return [];
@@ -28,9 +28,9 @@ for(const r of records){if(!channels.some(c=>fold(c)===fold(r.channel)))channels
 channels=channels.filter((x,i,a)=>typeof x==='string'&&x.trim()&&a.findIndex(c=>fold(c)===fold(x))===i);
 let accountEmail=null;
 let revision=0,cloudReady=false,saving=false,pending=null,conflict=false;
-function snapshot(){return {records,channels,channelTags,tasks,dailyTasks,lastRefresh,lastRun}}
+function snapshot(){return {records,channels,channelTags,tasks,dailyTasks,channelDailyTasks,lastRefresh,lastRun}}
 function applyState(obj){
- revision=obj.revision;records=(obj.data.records||[]).map(projectPublication);channels=obj.data.channels||[];channelTags=obj.data.channelTags||[];tasks=obj.data.tasks||[];dailyTasks=obj.data.dailyTasks||[];lastRefresh=obj.data.lastRefresh||null;lastRun=obj.data.lastRun||null;
+ revision=obj.revision;records=(obj.data.records||[]).map(projectPublication);channels=obj.data.channels||[];channelTags=obj.data.channelTags||[];tasks=obj.data.tasks||[];dailyTasks=obj.data.dailyTasks||[];channelDailyTasks=obj.data.channelDailyTasks||[];lastRefresh=obj.data.lastRefresh||null;lastRun=obj.data.lastRun||null;
  if(active&&!channels.some(name=>fold(name)===fold(active))){active=null;$('homeView').hidden=false;$('dailyTasksView').hidden=true;$('channelView').hidden=true;for(const button of document.querySelectorAll('#workspaceNav button'))button.classList.toggle('nav-active',button.dataset.section==='homeView')}
 }
 
@@ -91,7 +91,17 @@ function importBackup(data){
   }
  }
  if(mergedDaily.size>3660)throw Error('Daily checklist exceeds size limit');
- records=merged;channels=names;channelTags=mergedTags;tasks=mergedTasks;dailyTasks=[...mergedDaily.values()];
+ const mergedChannelDaily=new Map(channelDailyTasks.map(d=>[channelDayKey(d.channel,d.date),d]));
+ if(data.channelDailyTasks!==undefined){
+  if(!Array.isArray(data.channelDailyTasks)||data.channelDailyTasks.length>10000)throw Error('Invalid channel checklist');
+  for(const item of data.channelDailyTasks){
+   if(!validDailyEntry(item)||typeof item.channel!=='string')throw Error('Invalid channel checklist entry');
+   const channel=names.find(n=>fold(n)===fold(item.channel));if(!channel)throw Error('Checklist channel does not exist');
+   const key=channelDayKey(channel,item.date);if(!mergedChannelDaily.has(key)&&(item.made||item.uploaded))mergedChannelDaily.set(key,{channel,date:item.date,made:item.made,uploaded:item.uploaded});
+  }
+ }
+ if(mergedChannelDaily.size>10000)throw Error('Channel checklist exceeds size limit');
+ records=merged;channels=names;channelTags=mergedTags;tasks=mergedTasks;dailyTasks=[...mergedDaily.values()];channelDailyTasks=[...mergedChannelDaily.values()];
  if(!lastRefresh&&data.lastRefresh)lastRefresh=data.lastRefresh;if(!lastRun&&data.lastRun)lastRun=data.lastRun;
  persist();render();toast('Imported '+additions+' videos and available campaign tasks. Existing records kept.');
 }
@@ -286,7 +296,7 @@ $('taskEditForm').onsubmit=event=>{
  try{const old=tasks.find(t=>t.id===taskEditing);if(!old)throw Error('Task no longer exists.');const updated=normalizeTask({...old,name:$('taskEditName').value,link:$('taskEditLink').value.trim(),tags:parseTags($('taskEditTags').value),status:$('taskEditStatus').value});tasks=tasks.map(t=>t.id===updated.id?updated:t);persist();$('taskEditDialog').close();renderTasks();toast('Task updated.')}catch(e){$('taskEditError').textContent=e.message;$('taskEditError').hidden=false}
 };
 $('taskSearch').oninput=renderTasks;$('taskStatusFilter').onchange=renderTasks;$('taskTagFilter').onchange=renderTasks;
-let dailyMonth=new Date();dailyMonth.setDate(1);
+let dailyMonth=new Date();dailyMonth.setDate(1);let dailyMode="day",dailySelected=dateKey();
 let lastDailyDate=dateKey();
 function validDailyEntry(item){
  return !!item&&typeof item.date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(item.date)&&Number.isFinite(Date.parse(item.date+'T00:00:00Z'))&&new Date(item.date+'T00:00:00Z').toISOString().slice(0,10)===item.date&&typeof item.made==='boolean'&&typeof item.uploaded==='boolean';
@@ -315,36 +325,115 @@ function dailyToggle(row,field){
   persist();renderDailyTasks();
  };cell.append(button);return cell;
 }
-function renderDailyTasks(){
- const today=dateKey(),year=dailyMonth.getFullYear(),month=dailyMonth.getMonth(),rows=dailyMonthRows(year,month,dailyTasks,today),pastOrToday=rows.filter(r=>!r.future);
- $('dailyMonthTitle').textContent=new Intl.DateTimeFormat('en-IN',{month:'long',year:'numeric'}).format(dailyMonth);
- $('dailyMadeCount').textContent=pastOrToday.filter(r=>r.made).length;
- $('dailyUploadedCount').textContent=pastOrToday.filter(r=>r.uploaded).length;
- $('dailyCompleteCount').textContent=pastOrToday.filter(r=>r.made&&r.uploaded).length;
- $('dailyMissedCount').textContent=rows.filter(r=>r.status==='Missed').length;
- $('dailyNextMonth').disabled=dateKey(dailyMonth).slice(0,7)>=today.slice(0,7);
- const body=$('dailyTaskRows');body.replaceChildren();
- for(const row of rows){
-  const tr=make('tr',row.date===today?'daily-today':row.future?'daily-upcoming':'');
-  const dateCell=make('th');dateCell.scope='row';
-  const label=new Intl.DateTimeFormat('en-IN',{weekday:'short',day:'numeric',month:'short'}).format(new Date(row.date+'T12:00:00'));
-  dateCell.append(make('strong','',label));if(row.date===today)dateCell.append(make('span','daily-today-label','Today'));
-  const status=make('td');status.append(make('span','daily-day-status '+row.status.toLowerCase().replaceAll(' ','-'),row.status));
-  tr.append(dateCell,dailyToggle(row,'made'),dailyToggle(row,'uploaded'),status);body.append(tr);
- }
+function channelDayKey(channel,date){return JSON.stringify([fold(channel),date])}
+function channelChecklistRows(names,dates,items,today){
+ const indexed=new Map(items.map(item=>[channelDayKey(item.channel,item.date),item]));
+ return names.map(channel=>({channel,days:dates.map(date=>{
+  const record=indexed.get(channelDayKey(channel,date))||{},future=date>today,past=date<today,made=record.made===true,uploaded=record.uploaded===true;
+  return {channel,date,future,past,made,uploaded,status:future?'Upcoming':made&&uploaded?'Complete':past?'Missed':made||uploaded?'In progress':'Pending'};
+ })}));
 }
+function channelCheck(row,field,compact=false){
+ const checked=row[field],state=row.future?'future':checked?'complete':row.past?'missed':'pending';
+ const button=make('button','daily-check '+state+(compact?' compact-check':''),row.future?'—':checked?'✓':row.past?'×':'○');
+ const label=field==='made'?'Video made':'Uploaded';
+ button.type='button';button.disabled=row.future;button.setAttribute('aria-pressed',String(checked));
+ button.setAttribute('aria-label',row.channel+' · '+label+' · '+row.date+' · '+(row.future?'upcoming':checked?'done':row.past?'missed':'not done'));
+ button.title=label+' · '+row.date;button.id='channel-check-'+encodeURIComponent(channelDayKey(row.channel,row.date))+'-'+field;
+ button.onclick=()=>{
+  if(!canEditTask()||row.date>dateKey())return;
+  const key=channelDayKey(row.channel,row.date),old=channelDailyTasks.find(d=>channelDayKey(d.channel,d.date)===key)||{channel:row.channel,date:row.date,made:false,uploaded:false};
+  const next={...old,[field]:!old[field]};
+  if(!old.made&&!old.uploaded&&channelDailyTasks.length>=10000){toast('Channel checklist limit reached.',true);return}
+  channelDailyTasks=channelDailyTasks.filter(d=>channelDayKey(d.channel,d.date)!==key);
+  if(next.made||next.uploaded)channelDailyTasks.push(next);
+  persist();renderDailyTasks();$(button.id)?.focus({preventScroll:true});
+ };
+ return button;
+}
+function publicationCell(list,compact=false){
+ const wrap=make('div','checklist-publications');
+ if(!list.length){wrap.append(make('span','checklist-no-video',compact?'—':'No dated videos'));return wrap}
+ const known=list.filter(r=>Number.isSafeInteger(r.views)&&r.views>=0);
+ wrap.append(make('strong','checklist-video-count',list.length+' video'+(list.length===1?'':'s')));
+ wrap.append(make('span','checklist-views',known.length?formatNum(known.reduce((n,r)=>n+r.views,0))+' views'+(known.length<list.length?' (partial)':''):'Views unavailable'));
+ for(const r of list.slice().sort((a,b)=>(a.time||'').localeCompare(b.time||''))){
+  const source=['youtube','youtube-api'].includes(r.timeSource)?'YouTube publication time':r.timeSource==='recorded'?'Recorded time':'Exact time unavailable';
+  const label=r.time?timeText(r.time)+(r.timeSource==='recorded'?'*':''):'Time unavailable';
+  const link=make('a','matrix-time',label);link.href='https://www.youtube.com/watch?v='+r.videoId;link.target='_blank';link.rel='noopener noreferrer';link.title=(r.title||r.videoId)+' · '+source;wrap.append(link);
+ }
+ return wrap;
+}
+function renderLegacyChecklist(today){
+ const panel=$('legacyDailyPanel'),body=$('legacyDailyRows');panel.hidden=!dailyTasks.length;body.replaceChildren();
+ if(panel.hidden)return;
+ // Preserve the old independent checklist, without marking every channel on its behalf.
+ const dates=dailyTasks.filter(d=>d.date.slice(0,7)===dateKey(dailyMonth).slice(0,7)).sort((a,b)=>a.date.localeCompare(b.date));
+ for(const entry of dates){
+  const row={...entry,past:entry.date<today,future:entry.date>today,status:entry.made&&entry.uploaded?'Complete':entry.date<today?'Missed':'In progress'};
+  const tr=make('tr'),date=make('th','',dateText(row.date));date.scope='row';tr.append(date,dailyToggle(row,'made'),dailyToggle(row,'uploaded'),make('td','',row.status));body.append(tr);
+ }
+ if(!dates.length){const tr=make('tr'),cell=make('td','','No previous general checks in this month.');cell.colSpan=4;tr.append(cell);body.append(tr)}
+}
+function renderDailyTasks(){
+ const today=dateKey(),year=dailyMonth.getFullYear(),month=dailyMonth.getMonth(),calendar=dailyMonthRows(year,month,[],today);
+ const dates=dailyMode==='day'?[dailySelected]:calendar.map(r=>r.date);
+ const rows=channelChecklistRows(channels,dates,channelDailyTasks,today),all=rows.flatMap(r=>r.days).filter(r=>!r.future),groups=matrixGroups(records,dates);
+ $('dailyMonthTitle').textContent=dailyMode==='day'?new Intl.DateTimeFormat('en-IN',{weekday:'short',day:'numeric',month:'long',year:'numeric'}).format(new Date(dailySelected+'T12:00:00')):new Intl.DateTimeFormat('en-IN',{month:'long',year:'numeric'}).format(dailyMonth);
+ $('dailyMadeCount').textContent=all.filter(r=>r.made).length;$('dailyUploadedCount').textContent=all.filter(r=>r.uploaded).length;
+ $('dailyCompleteCount').textContent=all.filter(r=>r.made&&r.uploaded).length;$('dailyMissedCount').textContent=all.filter(r=>r.status==='Missed').length;
+ $('dailyNextMonth').disabled=dailyMode==='day'?dailySelected>=today:dateKey(dailyMonth).slice(0,7)>=today.slice(0,7);
+ $('dailyCurrentMonth').textContent=dailyMode==='day'?'Today':'This month';$('dailyDatePicker').hidden=dailyMode==='month';$('dailyDatePicker').value=dailySelected;$('dailyDatePicker').max=today;
+ for(const [id,mode] of [['dailyModeDay','day'],['dailyModeMonth','month']]){$(id).setAttribute('aria-pressed',String(dailyMode===mode));$(id).classList.toggle('primary',dailyMode===mode)}
+ $('dailyChannelEmpty').hidden=!!channels.length;$('dailyTaskWrap').hidden=!channels.length;
+ const scroller=$('dailyTaskWrap'),scrollLeft=scroller.scrollLeft;
+ const head=$('dailyTaskHead'),body=$('dailyTaskRows');head.replaceChildren();body.replaceChildren();
+ scroller.classList.toggle('monthly-channel-scroll',dailyMode==='month');
+ const first=make('th','daily-channel-name','Channel');first.scope='col';head.append(first);
+ if(dailyMode==='day')for(const label of ['Video made','Uploaded','Publication times & views','Status']){const th=make('th','',label);th.scope='col';head.append(th)}
+ else for(const date of dates){const th=make('th',date===today?'daily-today':'');th.scope='col';th.append(make('strong','',dateText(date)),make('small','monthly-weekday',new Intl.DateTimeFormat('en-IN',{weekday:'short'}).format(new Date(date+'T12:00:00'))));head.append(th)}
+ for(const item of rows){
+  const tr=make('tr'),name=make('th','daily-channel-name',item.channel);name.scope='row';tr.append(name);
+  for(const row of item.days){
+   const list=groups.get(fold(item.channel)+'|'+row.date)||[];
+   if(dailyMode==='day'){
+    for(const field of ['made','uploaded']){const cell=make('td');cell.append(channelCheck(row,field));tr.append(cell)}
+    const data=make('td');data.append(publicationCell(list));tr.append(data);
+    const status=make('td');status.append(make('span','daily-day-status '+row.status.toLowerCase().replaceAll(' ','-'),row.status));tr.append(status)
+   }else{
+    const cell=make('td','monthly-day-cell'+(row.date===today?' daily-today':'')+(row.future?' daily-upcoming':''));
+    const marks=make('div','monthly-marks');
+    for(const [field,label] of [['made','Made'],['uploaded','Upload']]){const mark=make('div','monthly-mark');mark.append(make('small','',label),channelCheck(row,field,true));marks.append(mark)}
+    cell.append(marks,publicationCell(list,true));tr.append(cell)
+   }
+  }
+  body.append(tr)
+ }
+ scroller.scrollLeft=scrollLeft;
+ $('dailyTaskNote').textContent='Unchecked past tasks become crosses after midnight in your local time. Future dates are locked. Views are latest saved totals; * indicates a manually recorded time. Refresh manually to update video data.';
+ renderLegacyChecklist(today);
+}
+function selectDailyDate(date){dailySelected=date;dailyMonth=new Date(date+'T12:00:00');dailyMonth.setDate(1)}
 function showDailyTasks(){
  if(!cloudReady)return;active=null;$('homeView').hidden=true;$('channelView').hidden=true;$('dailyTasksView').hidden=false;
  for(const button of document.querySelectorAll('#workspaceNav button'))button.classList.toggle('nav-active',button.dataset.section==='dailyTasksView');
- dailyMonth=new Date();dailyMonth.setDate(1);renderDailyTasks();window.scrollTo(0,0);
+ selectDailyDate(dateKey());renderDailyTasks();window.scrollTo(0,0);
 }
 $('openDailyTasks').onclick=showDailyTasks;$('backDailyTasks').onclick=showHome;
-$('dailyPrevMonth').onclick=()=>{dailyMonth=new Date(dailyMonth.getFullYear(),dailyMonth.getMonth()-1,1);renderDailyTasks()};
-$('dailyNextMonth').onclick=()=>{if($('dailyNextMonth').disabled)return;dailyMonth=new Date(dailyMonth.getFullYear(),dailyMonth.getMonth()+1,1);renderDailyTasks()};
-$('dailyCurrentMonth').onclick=()=>{dailyMonth=new Date();dailyMonth.setDate(1);renderDailyTasks()};
+$('dailyModeDay').onclick=()=>{if(dailyMode==='month'&&dailySelected.slice(0,7)!==dateKey(dailyMonth).slice(0,7))selectDailyDate(dateKey(dailyMonth));dailyMode='day';$('dailyTaskWrap').scrollLeft=0;renderDailyTasks()};
+$('dailyModeMonth').onclick=()=>{dailyMode='month';$('dailyTaskWrap').scrollLeft=0;renderDailyTasks()};
+function shiftDailyPeriod(direction){
+ if(direction>0&&$('dailyNextMonth').disabled)return;
+ if(dailyMode==='day'){const date=new Date(dailySelected+'T12:00:00');date.setDate(date.getDate()+direction);selectDailyDate(dateKey(date))}
+ else{dailyMonth=new Date(dailyMonth.getFullYear(),dailyMonth.getMonth()+direction,1)}
+ $('dailyTaskWrap').scrollLeft=0;renderDailyTasks();
+}
+$('dailyPrevMonth').onclick=()=>shiftDailyPeriod(-1);$('dailyNextMonth').onclick=()=>shiftDailyPeriod(1);
+$('dailyCurrentMonth').onclick=()=>{selectDailyDate(dateKey());renderDailyTasks()};
+$('dailyDatePicker').onchange=()=>{const date=$('dailyDatePicker').value;if(date&&date<=dateKey()){selectDailyDate(date);renderDailyTasks()}};
 function updateDailyDate(){
  const today=dateKey();if(today===lastDailyDate)return;
- if(dateKey(dailyMonth).slice(0,7)===lastDailyDate.slice(0,7)){dailyMonth=new Date();dailyMonth.setDate(1)}
+ if(dailySelected===lastDailyDate&&dateKey(dailyMonth).slice(0,7)===lastDailyDate.slice(0,7))selectDailyDate(today);
  lastDailyDate=today;if(!$('dailyTasksView').hidden)renderDailyTasks();
 }
 // UI-only clock: no network request or automatic video-view refresh.
