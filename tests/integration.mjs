@@ -30,7 +30,8 @@ try{
  assert.equal((await realFetch(url+'/api/state')).status,401);
  const home=await realFetch(url+'/');assert.equal(home.status,200);assert.match(await home.text(),/Create account/);
  const call=(path,method='GET',data,session,origin=url,account=session?.email)=>realFetch(url+path,{method,headers:{...(session?{Cookie:session.cookie}:{}),...(account?{'X-Ledger-Account':account}:{}),...(method!=='GET'?{'Content-Type':'application/json',Origin:origin}:{})},...(data!==undefined?{body:JSON.stringify(data)}:{})});
- const password='test-user-password';
+ const password='Test1234';
+ assert.equal((await call('/api/auth/signup','POST',{email:'short@example.com',password:'1234567'})).status,400);
  const create=async email=>{const r=await call('/api/auth/signup','POST',{email,password});assert.equal(r.status,200);const cookie=r.headers.get('set-cookie');assert.match(cookie,/HttpOnly/);assert.match(cookie,/SameSite=Lax/);return {email,cookie:cookie.split(';')[0]}};
  const a=await create('first@example.com'),b=await create('second@example.com');
  assert.notEqual(a.cookie,b.cookie);assert.notEqual(users.get(a.email).password_hash,users.get(b.email).password_hash);assert.ok(!users.get(a.email).password_hash.includes(password));

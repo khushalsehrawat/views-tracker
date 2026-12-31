@@ -63,7 +63,7 @@ function rateLimit(req,res,next){
 }
 const normalizeEmail=v=>typeof v==='string'?v.trim().toLowerCase():'';
 const validEmail=v=>v.length<=254&&/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(v);
-const validPassword=v=>typeof v==='string'&&v.length>=12&&v.length<=128;
+const validPassword=v=>typeof v==='string'&&v.length>=8&&v.length<=128;
 function sessionToken(req){const match=(req.get('cookie')||'').match(/(?:^|;\s*)ledger_session=([a-f0-9]{64})(?:;|$)/);return match?.[1]||null}
 async function issueSession(req,res,user){
  const token=randomBytes(32).toString('hex');
@@ -82,7 +82,7 @@ async function requireUser(req,res,next){
 }
 app.post('/api/auth/signup',rateLimit,async(req,res)=>{
  const email=normalizeEmail(req.body?.email),pass=req.body?.password;
- if(!validEmail(email)||!validPassword(pass))return res.status(400).json({error:'Enter a valid email and a password of 12–128 characters.'});
+ if(!validEmail(email)||!validPassword(pass))return res.status(400).json({error:'Enter a valid email and a password of 8–128 characters.'});
  let connection;
  try{await init();const hash=await hashPassword(pass);connection=await pool.getConnection();await connection.beginTransaction();
  const [user]=await connection.execute('INSERT INTO ledger_users (email,password_hash) VALUES (?,?)',[email,hash]);

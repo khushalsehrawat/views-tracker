@@ -203,7 +203,7 @@ let signupMode=false,authBusy=false;
 function authMode(signup){
  signupMode=signup;$('loginTab').setAttribute('aria-pressed',String(!signup));$('signupTab').setAttribute('aria-pressed',String(signup));
  $('authTitle').textContent=signup?'Create your workspace.':'Welcome back.';
- $('authDesc').textContent=signup?'Create an account with your email. Choose a password of at least 12 characters.':'Sign in to your personal creator workspace.';
+ $('authDesc').textContent=signup?'Create an account with your email. Choose a password of at least 8 characters.':'Sign in to your personal creator workspace.';
  $('confirmField').hidden=!signup;$('confirmPassword').required=signup;$('password').autocomplete=signup?'new-password':'current-password';
  $('authSubmit').textContent=signup?'Create account →':'Sign in →';$('authError').hidden=true;
 }
