@@ -12,7 +12,7 @@ async function api(path,method='GET',body){
 function showLogin(message=''){$('dashboard').hidden=true;$('loginView').hidden=false;$('adminIdentity').hidden=true;$('logout').hidden=true;loginError(message)}
 function showDashboard(email){$('loginView').hidden=true;$('dashboard').hidden=false;$('adminIdentity').textContent=email;$('adminIdentity').hidden=false;$('logout').hidden=false;$('today').textContent=new Intl.DateTimeFormat('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(new Date());toast('')}
 function handleError(e){if(e.status===401){showLogin(e.message)}else toast(e.message,true)}
-function setBusy(value){busy=value;$('refresh').disabled=value;$('searchForm').querySelector('button').disabled=value}
+function setBusy(value){busy=value;$('refresh').disabled=value;$('floatingRefresh').disabled=value;$('searchForm').querySelector('button').disabled=value}
 function tags(values){const el=node('div','tags');for(const t of values||[])el.append(node('span','tag',t));return el}
 function cell(tr,txt,cls=''){const el=node('td',cls,txt);tr.append(el);return el}
 function deltaText(run){return run&&run.compared>0?(run.delta>0?'+':'')+fmt(run.delta):'—'}
@@ -58,7 +58,7 @@ function renderChannels(){
   const button=node('button','channel-card');button.type='button';button.setAttribute('aria-pressed',String(fold(selectedChannel)===fold(name)&&selectedChannel!==null));
   button.append(node('strong','',name),tags(state.channelTags?.find(t=>fold(t.channel)===fold(name))?.tags));
   const stats=node('div','channel-numbers');stats.append(node('span','',items.length+' videos'),node('span','',known.length?fmt(known.reduce((n,r)=>n+r.views,0))+' views':'No view counts'));button.append(stats);
-  button.onclick=()=>{selectedChannel=name;videoPage=1;renderChannels();renderVideos()};container.append(button);
+  button.onclick=()=>{selectedChannel=name;videoPage=1;renderChannels();renderVideos()};const tile=node('div','channel-tile'),remove=node('button','button danger-outline channel-delete','Delete channel');remove.type='button';remove.setAttribute('aria-label','Delete channel '+name);remove.onclick=()=>showAdminDelete(name);tile.append(button,remove);container.append(tile);
  }
 }
 function renderVideos(){
@@ -75,7 +75,34 @@ function renderVideos(){
 }
 $('loginForm').onsubmit=async event=>{event.preventDefault();$('loginButton').disabled=true;loginError('');try{const result=await api('/login','POST',{email:$('email').value.trim(),password:$('password').value});$('password').value='';showDashboard(result.email);await loadList()}catch(e){loginError(e.message)}finally{$('loginButton').disabled=false}};
 $('logout').onclick=async()=>{if(busy)return;$('logout').disabled=true;try{await api('/logout','POST',{});location.reload()}catch(e){handleError(e)}finally{$('logout').disabled=false}};
-$('refresh').onclick=()=>selectedUser?openUser(selectedUser,true):loadList();
+function refreshRecords(){return selectedUser?openUser(selectedUser,true):loadList()}
+$('refresh').onclick=$('floatingRefresh').onclick=refreshRecords;
+let deleteTarget=null,deleting=false;
+function showAdminDelete(channel){
+ if(busy||!detail?.data||!Number.isSafeInteger(detail.revision))return;
+ const count=detail.data.records.filter(r=>fold(r.channel)===fold(channel)).length;
+ deleteTarget={userId:selectedUser,channel,revision:detail.revision};
+ $('adminDeleteDetails').textContent='Remove "'+channel+'" and '+count+' video record'+(count===1?'':'s')+' from '+detail.user.email+'?';
+ $('adminDeleteError').hidden=true;$('adminDeleteDialog').showModal();
+}
+$('adminCancelDelete').onclick=()=>{if(!deleting)$('adminDeleteDialog').close()};
+$('adminDeleteDialog').addEventListener('cancel',event=>{if(deleting)event.preventDefault()});
+$('adminDeleteForm').onsubmit=async event=>{
+ event.preventDefault();if(deleting||busy||!deleteTarget)return;
+ deleting=true;setBusy(true);$('adminConfirmDelete').disabled=true;$('adminCancelDelete').disabled=true;$('adminDeleteError').hidden=true;
+ const target=deleteTarget;let result;
+ try{
+  result=await api('/users/'+encodeURIComponent(target.userId)+'/channels','DELETE',{channel:target.channel,revision:target.revision});
+  $('adminDeleteDialog').close();
+ }catch(e){$('adminDeleteError').textContent=e.message;$('adminDeleteError').hidden=false;if(e.status===401){$('adminDeleteDialog').close();showLogin(e.message)}}
+ finally{deleting=false;setBusy(false);$('adminConfirmDelete').disabled=false;$('adminCancelDelete').disabled=false}
+ if(result){
+  await loadList();
+  if(!$('dashboard').hidden)await openUser(target.userId);
+  if(!$('dashboard').hidden)toast('Channel and '+result.deletedVideos+' video record'+(result.deletedVideos===1?'':'s')+' removed.');
+ }
+};
+
 $('searchForm').onsubmit=e=>{e.preventDefault();if(busy)return;search=$('search').value.trim();page=1;loadList()};
 $('prevPage').onclick=()=>{if(!busy&&page>1){page--;loadList()}};
 $('nextPage').onclick=()=>{if(!busy){page++;loadList()}};

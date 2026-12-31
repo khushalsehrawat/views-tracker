@@ -180,13 +180,17 @@ app.get('/api/admin/overview',async(req,res)=>{
 app.get('/api/admin/users/:id',async(req,res)=>{
  if(!/^[1-9]\d{0,19}$/.test(req.params.id))return res.status(400).json({error:'Invalid user ID.'});
  try{
-  const [rows]=await pool.execute('SELECT u.id,u.email,u.created_at,s.payload FROM ledger_users u LEFT JOIN ledger_user_state s ON s.user_id=u.id WHERE u.id=?',[req.params.id]);
+  const [rows]=await pool.execute('SELECT u.id,u.email,u.created_at,s.payload,s.revision FROM ledger_users u LEFT JOIN ledger_user_state s ON s.user_id=u.id WHERE u.id=?',[req.params.id]);
   if(!rows.length)return res.status(404).json({error:'User not found.'});
   const data=adminState(rows[0].payload),user=summarizeUser(rows[0],data);
-  res.json({user,data});
+  res.json({user,data,revision:rows[0].revision??null});
  }catch(e){console.error('Admin user details failed:',e.code||e.name);res.status(503).json({error:'Could not load user details.'})}
 });
-// No admin endpoints can modify or delete user records.
+// The only administrator write operation is explicitly deleting one tracked channel.
+app.delete('/api/admin/users/:id/channels',async(req,res)=>{
+ if(!/^[1-9]\d{0,19}$/.test(req.params.id))return res.status(400).json({error:'Invalid user ID.'});
+ await deleteTrackedChannel(req,res,req.params.id,true);
+});
 app.use('/api/admin',(req,res)=>res.status(404).json({error:'Admin endpoint not found.'}));
 app.get('/admin',(req,res)=>res.sendFile(resolve(root,'public','admin.html')));
 app.use('/api',requireUser,(req,res,next)=>{
@@ -232,6 +236,27 @@ function cleanState(value){
  }
  return {channels,channelTags,records,lastRefresh:iso(value.lastRefresh),lastRun};
 }
+async function deleteTrackedChannel(req,res,userId,byAdmin=false){
+ const channel=req.body?.channel,revision=req.body?.revision;
+ if(typeof channel!=='string'||!channel.trim()||channel.length>100||!finiteCount(revision)||revision>=4294967295)return res.status(400).json({error:'Invalid channel or revision.'});
+ try{
+  await init();const [rows]=await pool.execute('SELECT revision,payload FROM ledger_user_state WHERE user_id=?',[userId]);
+  if(!rows.length)return res.status(404).json({error:'Account records not found.'});
+  if(rows[0].revision!==revision)return res.status(409).json({error:'Records changed. Refresh before confirming deletion again.'});
+  const data=cleanState(JSON.parse(rows[0].payload)),key=channel.trim().toLowerCase();
+  const matches=name=>name.trim().toLowerCase()===key;
+  if(!data.channels.some(matches))return res.status(404).json({error:'Channel no longer exists.'});
+  const before=data.records.length;data.channels=data.channels.filter(name=>!matches(name));data.records=data.records.filter(record=>!matches(record.channel));data.channelTags=data.channelTags.filter(entry=>!matches(entry.channel));
+  // A prior whole-account refresh result may include the deleted videos.
+  data.lastRun=null;data.lastRefresh=data.records.reduce((latest,r)=>r.updated&&(!latest||r.updated>latest)?r.updated:latest,null);
+  const [result]=await pool.execute('UPDATE ledger_user_state SET revision=revision+1,payload=? WHERE user_id=? AND revision=?',[JSON.stringify(data),userId,revision]);
+  if(!result.affectedRows)return res.status(409).json({error:'Records changed. Refresh before confirming deletion again.'});
+  const deletedVideos=before-data.records.length;
+  if(byAdmin)console.info('Admin channel removal: user ID '+userId+', video records removed '+deletedVideos);
+  res.json({revision:revision+1,data,deletedVideos});
+ }catch(e){console.error('Channel removal failed:',e.code||e.name);res.status(503).json({error:'Could not delete channel. No confirmed deletion; refresh and check before retrying.'})}
+}
+app.delete('/api/channels',(req,res)=>deleteTrackedChannel(req,res,req.user.id));
 app.get('/api/state',async(req,res)=>{
  try{await init();const [rows]=await pool.execute('SELECT revision,payload FROM ledger_user_state WHERE user_id=?',[req.user.id]);res.json({revision:rows[0].revision,data:JSON.parse(rows[0].payload)})}catch(e){console.error('State read failed:',e.code||e.name);res.status(503).json({error:'Database unavailable'})}
 });
