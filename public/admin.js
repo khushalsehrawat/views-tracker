@@ -68,7 +68,7 @@ function renderVideos(){
  for(const r of records.slice(from,from+size)){
   const tr=node('tr'),video=cell(tr,''),wrapper=node('div','video-cell'),img=node('img','thumb');img.src='https://i.ytimg.com/vi/'+r.videoId+'/mqdefault.jpg';img.alt='';img.loading='lazy';
   const label=node('div'),link=node('a','',r.title||r.videoId);link.href='https://www.youtube.com/watch?v='+r.videoId;link.target='_blank';link.rel='noopener noreferrer';label.append(link,tags(r.tags));wrapper.append(img,label);video.append(wrapper);
-  cell(tr,r.channel);const time=cell(tr,r.date+(r.time?' · '+r.time:''));time.append(node('div','muted',r.timeSource==='youtube'?'YouTube time':r.timeSource==='youtube-date'?'Date only':r.timeSource==='logged'?'Logged time':'Recorded time'));
+  cell(tr,r.channel);const time=cell(tr,r.date+(r.time?' · '+r.time:''));time.append(node('div','muted',['youtube','youtube-api'].includes(r.timeSource)?'YouTube time':r.timeSource==='youtube-date'?'Date only':r.timeSource==='logged'?'Logged time':'Recorded time'));
   const views=cell(tr,fmt(r.views),'num');if(r.unavailable)views.append(node('div','muted','Refresh unavailable'));cell(tr,Number.isSafeInteger(r.delta)?(r.delta>0?'+':'')+fmt(r.delta):'—',r.delta>0?'num positive':r.delta<0?'num negative':'num');cell(tr,stamp(r.updated));rows.append(tr);
  }
  $('videoPageInfo').textContent=records.length?(from+1)+'–'+Math.min(records.length,from+size)+' of '+records.length:'0 videos';$('videoPrev').disabled=videoPage<=1;$('videoNext').disabled=videoPage>=last;

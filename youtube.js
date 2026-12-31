@@ -80,7 +80,7 @@ async function getVideo(id,mode){
 // Without a key, the manual refresh continues to read public watch-page data.
 async function apiVideos(ids,key){
  const url=new URL('https://youtube.googleapis.com/youtube/v3/videos');
- url.search=new URLSearchParams({part:'snippet,statistics',id:ids.join(','),key}).toString();
+ url.search=new URLSearchParams({part:'snippet,statistics,status',id:ids.join(','),key}).toString();
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
  try{
   const response=await fetch(url,{headers:{accept:'application/json'},redirect:'error',signal:controller.signal});
@@ -88,8 +88,8 @@ async function apiVideos(ids,key){
   const data=await response.json();
   if(!Array.isArray(data.items))return null;
   return new Map(data.items.filter(item=>ids.includes(item.id)).map(item=>{
-   const views=exactCount(item.statistics?.viewCount),publishedAt=publishValue(item.snippet?.publishedAt);
-   return [item.id,{id:item.id,title:typeof item.snippet?.title==='string'?item.snippet.title:'',publishedAt,views,...(views===undefined?{error:'YouTube did not expose a public view count'}:{})}];
+   const views=exactCount(item.statistics?.viewCount),publishedAt=item.status?.privacyStatus==='public'?publishValue(item.snippet?.publishedAt):undefined;
+   return [item.id,{id:item.id,title:typeof item.snippet?.title==='string'?item.snippet.title:'',publishedAt,publicationSource:publishedAt?'api':undefined,views,...(views===undefined?{error:'YouTube did not expose a public view count'}:{})}];
   }));
  }catch{console.warn('YouTube Data API request unavailable');return null}finally{clearTimeout(timer)}
 }

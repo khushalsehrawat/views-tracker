@@ -297,7 +297,7 @@ function cleanState(value){
   ids.add(r.id);videos.add(r.videoId);
   const channel=text(r.channel,100).trim();if(!channels.some(c=>c.toLowerCase()===channel.toLowerCase()))channels.push(channel);
   if(channels.length>500)throw Error('Too many channels');
-  records.push({id:text(r.id,128),videoId:r.videoId,channel,tags:cleanTags(r.tags),title:text(r.title,300),date:r.date,time:/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(r.time||'')?r.time:'',timeSource:['youtube','youtube-date','logged','recorded'].includes(r.timeSource)?r.timeSource:'recorded',created:finiteCount(r.created)?r.created:Date.now(),views:finiteCount(r.views)?r.views:null,updated:iso(r.updated),delta:Number.isSafeInteger(r.delta)?r.delta:null,unavailable:!!r.unavailable});
+  records.push({id:text(r.id,128),videoId:r.videoId,channel,tags:cleanTags(r.tags),title:text(r.title,300),date:r.date,time:/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(r.time||'')?r.time:'',timeSource:['youtube','youtube-api','youtube-date','logged','recorded'].includes(r.timeSource)?r.timeSource:'recorded',publishedAt:iso(r.publishedAt),created:finiteCount(r.created)?r.created:Date.now(),views:finiteCount(r.views)?r.views:null,updated:iso(r.updated),delta:Number.isSafeInteger(r.delta)?r.delta:null,unavailable:!!r.unavailable});
  }
  let lastRun=null;const run=value.lastRun;
  if(run&&iso(run.at)&&['compared','baseline','refreshed','failed'].every(k=>finiteCount(run[k]))&&Number.isSafeInteger(run.delta))lastRun={at:iso(run.at),compared:run.compared,baseline:run.baseline,refreshed:run.refreshed,failed:run.failed,delta:run.delta};

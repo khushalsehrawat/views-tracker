@@ -51,7 +51,7 @@ try{
  assert.notEqual(a.cookie,b.cookie);assert.notEqual(users.get(a.email).password_hash,users.get(b.email).password_hash);assert.ok(!users.get(a.email).password_hash.includes(password));
  assert.equal((await call('/api/auth/signup','POST',{email:a.email,password})).status,409);
  assert.equal((await call('/api/auth/login','POST',{email:a.email,password:'wrong-password-123'})).status,401);
- const data={channels:['Example'],records:[{id:'example-id',videoId:'abcdefghijk',channel:'Example',title:'Test video',date:'2026-12-30',time:'14:00',timeSource:'youtube',created:Date.now(),views:400}],lastRefresh:null,lastRun:null};
+ const data={channels:['Example'],records:[{id:'example-id',videoId:'abcdefghijk',channel:'Example',title:'Test video',date:'2026-12-30',time:'14:00',timeSource:'youtube-api',publishedAt:'2026-12-30T08:30:00.000Z',created:Date.now(),views:400}],lastRefresh:null,lastRun:null};
  const put=(revision,session,origin=url,account=session.email)=>call('/api/state','PUT',{revision,data},session,origin,account);
  assert.equal((await put(0,a,'https://unrelated.test')).status,403);
  assert.equal((await put(0,a)).status,200);
@@ -59,7 +59,7 @@ try{
  assert.equal((await put(0,b,url,a.email)).status,409);
  assert.equal((await call('/api/state','GET',undefined,b,url,a.email)).status,409);
  assert.equal((await (await call('/api/state','GET',undefined,b)).json()).data.records.length,0);
- const saved=await (await call('/api/state','GET',undefined,a)).json();assert.equal(saved.revision,1);assert.equal(saved.data.records[0].views,400);
+ const saved=await (await call('/api/state','GET',undefined,a)).json();assert.equal(saved.revision,1);assert.equal(saved.data.records[0].views,400);assert.equal(saved.data.records[0].publishedAt,'2026-12-30T08:30:00.000Z');
  assert.deepEqual(saved.data.channelTags,[]);assert.deepEqual(saved.data.tasks,[]);assert.deepEqual(saved.data.dailyTasks,[]);assert.deepEqual(saved.data.records[0].tags,[]);
  const tagged={...data,dailyTasks:[{date:'2026-12-30',made:true,uploaded:false},{date:'2026-12-31',made:true,uploaded:true}],tasks:[{id:'campaign-task',name:'Campaign review',link:'https://discord.com/channels/123/456',tags:['US','Comedy','High priority'],status:'doing',created:Date.now()}],channelTags:[{channel:'example',tags:['  Campaign A  ','US','campaign a']}],records:[{...data.records[0],tags:['Editor 1','Comedy','comedy']}]};
  const saveTagged=payload=>call('/api/state','PUT',{revision:1,data:payload},a);
@@ -104,12 +104,12 @@ try{
  globalThis.fetch=async(input,options)=>{
   if(String(input).startsWith('https://youtube.googleapis.com/youtube/v3/videos')){
    apiCalls++;const parsed=new URL(input);assert.equal(parsed.searchParams.get('id'),'abcdefghijk,abcdefghijL');
-   return Response.json({items:[{id:'abcdefghijk',snippet:{title:'Official title',publishedAt:'2026-12-30T08:30:00Z'},statistics:{viewCount:'123456'}},{id:'abcdefghijL',statistics:{viewCount:'0'}}]});
+   return Response.json({items:[{id:'abcdefghijk',snippet:{title:'Official title',publishedAt:'2026-12-30T08:30:00Z'},status:{privacyStatus:'public'},statistics:{viewCount:'123456'}},{id:'abcdefghijL',statistics:{viewCount:'0'}}]});
   }
   return originalFetch(input,options);
  };
  const official=await (await call('/api/views','POST',{ids:['abcdefghijk','abcdefghijL'],mode:'metadata'},renewed)).json();
- assert.equal(official.source,'youtube-data-api');assert.equal(apiCalls,1);assert.equal(official.items[0].views,123456);assert.equal(official.items[1].views,0);assert.ok(!JSON.stringify(official).includes('test-key-not-a-real-credential'));
+ assert.equal(official.source,'youtube-data-api');assert.equal(apiCalls,1);assert.equal(official.items[0].views,123456);assert.equal(official.items[0].publishedAt,'2026-12-30T08:30:00Z');assert.equal(official.items[0].publicationSource,'api');assert.equal(official.items[1].views,0);assert.ok(!JSON.stringify(official).includes('test-key-not-a-real-credential'));
  globalThis.fetch=async(input,options)=>String(input).startsWith('https://youtube.googleapis.com/')?new Response('',{status:403}):originalFetch(input,options);
  const fallback=await (await call('/api/views','POST',{ids:['abcdefghijk'],mode:'views'},renewed)).json();assert.equal(fallback.source,'public-page');assert.equal(fallback.items[0].views,500);
  delete process.env.YOUTUBE_API_KEY;globalThis.fetch=originalFetch;
@@ -186,7 +186,7 @@ try{
  assert.equal((await call('/api/admin/overview','GET',undefined,admin)).status,401);
  const adminHtml=await readFile('public/admin.html','utf8');
  assert.match(adminHtml,/<details id="resetPasswordPanel"[^>]*><summary[^>]*id="resetUserPassword">Reset password<\/summary>/);
- assert.match(adminHtml,/admin\.js\?v=reset-2/);
+ assert.match(adminHtml,/admin\.js\?v=publication-grid-6/);
  const adminJs=await readFile('public/admin.js','utf8');
  const resetUi=adminJs.slice(adminJs.indexOf('let resetting=false;'),adminJs.indexOf("$('searchForm').onsubmit"));
  const elements=new Map(),calls=[],messages=[];
@@ -212,6 +212,17 @@ try{
  assert.throws(()=>taskContext.normalizeTask({id:'test',name:'Campaign',status:'todo',tags:['x'.repeat(41)]}));
  assert.throws(()=>taskContext.normalizeTask({id:'test',name:'Campaign',link:'javascript:alert(1)',status:'todo'}));
  assert.throws(()=>taskContext.normalizeTask({id:'test',name:'Campaign',link:'https://user:pass@example.com/work',status:'todo'}));
+ const metaHelper=js.slice(js.indexOf('function projectPublication('),js.indexOf('function withInitialViews('));
+ const matrixHelper=js.slice(js.indexOf('function matrixDates('),js.indexOf('function renderChannelMatrix('));
+ const keyDate=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-'),keyTime=d=>[d.getHours(),d.getMinutes()].map(n=>String(n).padStart(2,'0')).join(':');
+ const publishContext=vm.createContext({Date,Number,Map,Set,dateKey:keyDate,timeKey:keyTime,fold:s=>String(s).trim().toLowerCase()});
+ vm.runInContext(metaHelper+matrixHelper,publishContext);
+ const corrected=publishContext.withMetadata({date:'2026-12-31',time:'18:00',timeSource:'recorded'},{publishedAt:'2026-12-29T08:30:00Z',publicationSource:'api'});
+ assert.equal(corrected.publishedAt,'2026-12-29T08:30:00.000Z');assert.equal(corrected.timeSource,'youtube-api');assert.equal(corrected.date,keyDate(new Date(corrected.publishedAt)));assert.equal(corrected.time,keyTime(new Date(corrected.publishedAt)));
+ assert.equal(publishContext.withMetadata(corrected,{publishedAt:'2026-12-31'}).publishedAt,corrected.publishedAt);
+ const dates=publishContext.matrixDates('2026-12-31',7);assert.equal(dates[0],'2026-12-25');assert.equal(dates[6],'2026-12-31');
+ const groups=publishContext.matrixGroups([{channel:'Example',date:'2026-12-29',timeSource:'youtube-api'},{channel:'EXAMPLE',date:'2026-12-29',timeSource:'youtube'},{channel:'Example',date:'2026-12-29',timeSource:'logged'}],dates);
+ assert.equal(groups.get('example|2026-12-29').length,2);
  const initialHelper=js.slice(js.indexOf('function withInitialViews('),js.indexOf("$('videoForm').onsubmit"));
  const initialContext=vm.createContext({Date,Number,withMetadata:(r,i)=>({...r,title:i.title||r.title})});
  vm.runInContext(initialHelper,initialContext);

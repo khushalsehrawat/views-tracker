@@ -45,3 +45,6 @@ The default no-key mode attempts public watch-page metadata and exact primary-vi
 
 ### Daily tasks
 Open Daily tasks from the dashboard or navigation. The monthly checklist has independent Video made and Uploaded ticks for each calendar date. Unchecked past dates display crosses, the current date remains pending, and future dates cannot be checked. This is calculated in the browser local timezone; only explicit checks are saved, and no automatic YouTube refresh is triggered. Past dates may be corrected. Previous months are accessible; records are private per account and preserved in JSON backups without database migration.
+
+### Publication timestamps and channel tracker
+With YOUTUBE_API_KEY configured, the official public video publication timestamp is saved as ISO UTC and displayed in the viewer’s local time. Refresh also corrects older recorded timestamps. Nonpublic or unavailable publication times are not fabricated; link-entry-only timestamps are excluded from publication-day summaries and the channel-by-date tracker. The main dashboard matrix shows dates horizontally and channels vertically, with upload count, saved views, time and video links. Browse 7, 14 or 30 days using previous/next controls.

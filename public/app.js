@@ -30,7 +30,7 @@ let accountEmail=null;
 let revision=0,cloudReady=false,saving=false,pending=null,conflict=false;
 function snapshot(){return {records,channels,channelTags,tasks,dailyTasks,lastRefresh,lastRun}}
 function applyState(obj){
- revision=obj.revision;records=obj.data.records||[];channels=obj.data.channels||[];channelTags=obj.data.channelTags||[];tasks=obj.data.tasks||[];dailyTasks=obj.data.dailyTasks||[];lastRefresh=obj.data.lastRefresh||null;lastRun=obj.data.lastRun||null;
+ revision=obj.revision;records=(obj.data.records||[]).map(projectPublication);channels=obj.data.channels||[];channelTags=obj.data.channelTags||[];tasks=obj.data.tasks||[];dailyTasks=obj.data.dailyTasks||[];lastRefresh=obj.data.lastRefresh||null;lastRun=obj.data.lastRun||null;
  if(active&&!channels.some(name=>fold(name)===fold(active))){active=null;$('homeView').hidden=false;$('dailyTasksView').hidden=true;$('channelView').hidden=true;for(const button of document.querySelectorAll('#workspaceNav button'))button.classList.toggle('nav-active',button.dataset.section==='homeView')}
 }
 
@@ -64,7 +64,7 @@ function importBackup(data){
  for(const r of data.records){
   if(!r||!/^[-_A-Za-z0-9]{11}$/.test(r.videoId||'')||typeof r.id!=='string'||typeof r.channel!=='string'||!r.channel.trim()||!/^\d{4}-\d{2}-\d{2}$/.test(r.date||''))throw Error('Invalid video record');
   const tags=normalizeTags(r.tags);if(known.has(r.videoId)){const existing=known.get(r.videoId);existing.tags=normalizeTags([...(existing.tags||[]),...tags]);continue;}
-  const entry={...r,tags,id:crypto.randomUUID()};known.set(r.videoId,entry);merged.push(entry);additions++;if(!names.some(n=>fold(n)===fold(r.channel)))names.push(r.channel);
+  const entry=projectPublication({...r,tags,id:crypto.randomUUID()});known.set(r.videoId,entry);merged.push(entry);additions++;if(!names.some(n=>fold(n)===fold(r.channel)))names.push(r.channel);
  }
  if(merged.length>5000||names.length>500)throw Error('Backup exceeds tracker size limit');
  if(data.channelTags!==undefined){
@@ -117,7 +117,7 @@ let activityDate=null;
 function dailyEntries(data,days,now=new Date()){
  const buckets=new Map();
  for(let offset=days-1;offset>=0;offset--){const date=new Date(now);date.setDate(date.getDate()-offset);const key=dateKey(date);buckets.set(key,{date:key,videos:0,channels:new Map()})}
- for(const r of data){const bucket=buckets.get(r.date);if(!bucket||!r.channel)continue;const key=fold(r.channel);bucket.videos++;bucket.channels.set(key,(bucket.channels.get(key)||0)+1)}
+ for(const r of data){const bucket=buckets.get(r.date);if(!bucket||!r.channel||r.timeSource==='logged')continue;const key=fold(r.channel);bucket.videos++;bucket.channels.set(key,(bucket.channels.get(key)||0)+1)}
  return [...buckets.values()];
 }
 function dailyDetail(bucket){
@@ -146,10 +146,61 @@ function renderActivity(){
 }
 $('activityRange').onchange=()=>{activityDate=null;renderActivity();$('activityScroll').scrollLeft=$('activityScroll').scrollWidth};
 function recentDay(data,date){
- const list=data.filter(r=>r.date===date).sort((a,b)=>(b.time||'').localeCompare(a.time||'')||(b.created||0)-(a.created||0));
+ const list=data.filter(r=>r.date===date&&r.timeSource!=='logged').sort((a,b)=>(b.time||'').localeCompare(a.time||'')||(b.created||0)-(a.created||0));
  const known=list.filter(r=>Number.isFinite(r.views));
  return {list,known:known.length,total:known.reduce((sum,r)=>sum+r.views,0),channels:new Set(list.map(r=>fold(r.channel))).size};
 }
+let matrixEnd=dateKey();
+function matrixDates(end,days){
+ const last=new Date(end+'T12:00:00'),result=[];
+ for(let i=days-1;i>=0;i--){const day=new Date(last);day.setDate(day.getDate()-i);result.push(dateKey(day))}
+ return result;
+}
+function matrixGroups(data,dates){
+ const groups=new Map(),valid=new Set(dates);
+ for(const r of data){
+  if(r.timeSource==='logged'||!valid.has(r.date))continue;
+  const key=fold(r.channel)+'|'+r.date;
+  if(!groups.has(key))groups.set(key,[]);
+  groups.get(key).push(r);
+ }
+ return groups;
+}
+function renderChannelMatrix(){
+ const days=Number($('matrixRange').value)||7,dates=matrixDates(matrixEnd,days),groups=matrixGroups(records,dates),head=$('matrixHead'),body=$('matrixBody');
+ head.replaceChildren();body.replaceChildren();
+ const names=make('th','matrix-channel-label','Channel');names.scope='col';head.append(names);
+ const today=dateKey();
+ for(const date of dates){
+  const cell=make('th',date===today?'matrix-today':'');cell.scope='col';
+  cell.append(make('strong','',date===today?'Today':new Intl.DateTimeFormat('en-IN',{weekday:'short'}).format(new Date(date+'T12:00:00'))),make('small','',dateText(date)));head.append(cell)
+ }
+ for(const channel of channels){
+  const tr=make('tr'),name=make('th','matrix-channel');name.scope='row';
+  const button=make('button','matrix-channel-link',channel);button.type='button';button.onclick=()=>openChannel(channel);name.append(button);tr.append(name);
+  for(const date of dates){
+   const list=(groups.get(fold(channel)+'|'+date)||[]).slice().sort((a,b)=>(a.time||'').localeCompare(b.time||''));
+   const cell=make('td',(list.length?'matrix-posted':'matrix-empty')+(date===today?' matrix-today':''));
+   if(!list.length){cell.textContent='—';cell.setAttribute('aria-label','No recorded publication');tr.append(cell);continue}
+   cell.append(make('strong','matrix-count',list.length+' video'+(list.length===1?'':'s')));
+   const known=list.filter(r=>Number.isSafeInteger(r.views)&&r.views>=0);
+   cell.append(make('span','matrix-views',known.length?formatNum(known.reduce((n,r)=>n+r.views,0))+' views'+(known.length<list.length?' (partial)':''):'Views unavailable'));
+   for(const r of list){
+    const link=make('a','matrix-time',r.time?timeText(r.time):'Time unavailable');link.href='https://www.youtube.com/watch?v='+r.videoId;link.target='_blank';link.rel='noopener noreferrer';link.title=r.title||r.videoId;link.setAttribute('aria-label',(r.title||'Video')+' · '+(r.time?timeText(r.time):'Time unavailable'));cell.append(link)
+   }
+   tr.append(cell)
+  }
+  body.append(tr)
+ }
+ $('matrixEmpty').hidden=channels.length>0;$('matrixTableWrap').hidden=!channels.length;$('matrixNext').disabled=matrixEnd>=today;
+ $('matrixPeriod').textContent=dateText(dates[0])+' – '+dateText(dates.at(-1));
+ const unknown=records.filter(r=>r.timeSource==='logged').length;
+ $('matrixNote').textContent=(unknown?unknown+' video'+(unknown===1?' has':'s have')+' no confirmed publication date and '+(unknown===1?'is':'are')+' excluded. ':'')+'Times use '+Intl.DateTimeFormat().resolvedOptions().timeZone+'. Views are latest saved totals.';
+}
+function shiftMatrix(direction){
+ const days=Number($('matrixRange').value)||7,day=new Date(matrixEnd+'T12:00:00');day.setDate(day.getDate()+direction*days);matrixEnd=dateKey(day);if(matrixEnd>dateKey())matrixEnd=dateKey();renderChannelMatrix();
+}
+$('matrixRange').onchange=renderChannelMatrix;$('matrixPrev').onclick=()=>shiftMatrix(-1);$('matrixNext').onclick=()=>shiftMatrix(1);$('matrixToday').onclick=()=>{matrixEnd=dateKey();renderChannelMatrix()};
 function renderRecent(){
  for(const [prefix,date] of [['recentToday',dateKey()],['recentYesterday',backDate(1)]]){
   const day=recentDay(records,date);
@@ -161,7 +212,7 @@ function renderRecent(){
   for(const r of day.list){
    const row=make('div','recent-row'),video=make('div','recent-video'),img=make('img');img.src='https://i.ytimg.com/vi/'+r.videoId+'/mqdefault.jpg';img.alt='';img.loading='lazy';
    const info=make('div','recent-info'),a=make('a','',r.title||'Untitled video');a.href='https://www.youtube.com/watch?v='+r.videoId;a.target='_blank';a.rel='noopener noreferrer';
-   const source=r.timeSource==='youtube'?'YouTube publication time':r.timeSource==='youtube-date'?'YouTube publication date only':r.timeSource==='logged'?'Logged time · actual publish time unavailable':'Recorded upload time';
+   const source=['youtube','youtube-api'].includes(r.timeSource)?'YouTube publication time':r.timeSource==='youtube-date'?'YouTube publication date only':r.timeSource==='logged'?'Logged time · actual publish time unavailable':'Recorded upload time';
    info.append(a,make('span','channel-line',r.channel),tagList(r.tags),make('span','time-line',r.time?timeText(r.time):'Exact time unavailable'),make('span','time-source',source));
    if(!r.time&&Number.isFinite(r.created)){const logged=new Date(r.created);if(!Number.isNaN(logged.valueOf()))info.append(make('span','time-source','Logged '+stamp(r.created)))}
    video.append(img,info);
@@ -300,11 +351,11 @@ function updateDailyDate(){
 setInterval(updateDailyDate,15000);window.addEventListener('focus',updateDailyDate);
 function backupRecords(){const data={version:3,...snapshot()};const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='upload-ledger-backup-'+dateKey()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);toast('Backup downloaded.')}
 $('backupBtn').onclick=backupRecords;
-function render(){const today=dateKey();$('totalChannels').textContent=channels.length;$('homeToday').textContent=records.filter(r=>r.date===today).length;$('homeVideos').textContent=records.length;const allKnown=records.filter(r=>Number.isSafeInteger(r.views)&&r.views>=0);$('homeViews').textContent=allKnown.length?formatNum(allKnown.reduce((sum,r)=>sum+r.views,0)):'—';$('homeViewCoverage').textContent=records.length?allKnown.length+' of '+records.length+' videos with counts':'Add a video to see views';$('channelCount').textContent=channels.length+' channel'+(channels.length===1?'':'s');$('channelEmpty').hidden=channels.length>0;$('homeRefresh').textContent=lastRefresh?'Last successful view refresh: '+stamp(lastRefresh):'No view refresh yet.';
-tagOptions($('channelTagFilter'),[...channelTags.flatMap(e=>e.tags),...records.flatMap(r=>r.tags||[])]);const selectedTag=$('channelTagFilter').value,visibleChannels=channels.filter(name=>matchesTag(tagsForChannel(name),selectedTag)||channelRecords(name).some(r=>matchesTag(r.tags,selectedTag)));$('channelCount').textContent=visibleChannels.length+' of '+channels.length+' channels';$('tagEmpty').hidden=visibleChannels.length>0||!channels.length;let cards=$('channelCards');cards.replaceChildren();for(const name of visibleChannels){const list=channelRecords(name),todayCount=list.filter(r=>r.date===today).length,known=list.filter(r=>Number.isFinite(r.views));const b=make('button','channel-card');b.type='button';b.setAttribute('aria-label','Open '+name);let top=make('div','channel-top');top.append(make('div','avatar',avatar(name)),make('div','channel-name',name));let sum=make('div','channel-summary');for(const [n,l] of [[list.length,'Videos'],[todayCount,'Today']]){let cell=make('div');cell.append(make('strong','',String(n)),make('span','',l));sum.append(cell)}let foot=make('div','channel-foot');foot.append(make('span','',known.length?formatNum(known.reduce((s,r)=>s+r.views,0))+' tracked views':list.length?'Views unavailable · Refresh':'No videos added'),make('b','','Open channel'));b.append(top,tagList(tagsForChannel(name)),sum,foot);b.onclick=()=>openChannel(name);const tile=make('div','channel-tile'),deleteButton=make('button','button danger-outline channel-delete-btn','Delete channel');deleteButton.type='button';deleteButton.setAttribute('aria-label','Delete channel '+name);deleteButton.onclick=()=>showDeleteChannel(name);tile.append(b,deleteButton);cards.append(tile)}
-renderRefreshReport();renderActivity();renderRecent();renderTasks();if(!$('dailyTasksView').hidden)renderDailyTasks();if(!active)return;$('selectedTags').replaceChildren(...tagList(tagsForChannel(active)).children);let list=channelRecords(active);tagOptions($('videoTagFilter'),list.flatMap(r=>r.tags||[]));const videoTag=$('videoTagFilter').value;let known=list.filter(r=>Number.isFinite(r.views));$('channelToday').textContent=list.filter(r=>r.date===today).length;$('channelVideos').textContent=list.length;$('channelViews').textContent=known.length?formatNum(known.reduce((s,r)=>s+r.views,0)):'—';$('coverage').textContent=known.length?known.length+' of '+list.length+' videos':list.length?'Views unavailable · Refresh':'Add a video to see views';let f=$('dateFilter').value,q=$('search').value.trim().toLowerCase(),custom=$('customDate').value;$('customDate').hidden=f!=='custom';let filtered=list.filter(r=>(!q||[r.title,r.videoId,...(r.tags||[])].join(' ').toLowerCase().includes(q))&&matchesTag(r.tags,videoTag)&&(f==='all'||f==='today'&&r.date===today||f==='yesterday'&&r.date===backDate(1)||f==='week'&&r.date>=backDate(6)&&r.date<=today||f==='custom'&&r.date===custom)).sort((a,b)=>(b.date+'T'+(b.time||'')).localeCompare(a.date+'T'+(a.time||''))||b.created-a.created);
+function render(){const today=dateKey();$('totalChannels').textContent=channels.length;$('homeToday').textContent=records.filter(r=>r.date===today&&r.timeSource!=='logged').length;$('homeVideos').textContent=records.length;const allKnown=records.filter(r=>Number.isSafeInteger(r.views)&&r.views>=0);$('homeViews').textContent=allKnown.length?formatNum(allKnown.reduce((sum,r)=>sum+r.views,0)):'—';$('homeViewCoverage').textContent=records.length?allKnown.length+' of '+records.length+' videos with counts':'Add a video to see views';$('channelCount').textContent=channels.length+' channel'+(channels.length===1?'':'s');$('channelEmpty').hidden=channels.length>0;$('homeRefresh').textContent=lastRefresh?'Last successful view refresh: '+stamp(lastRefresh):'No view refresh yet.';
+tagOptions($('channelTagFilter'),[...channelTags.flatMap(e=>e.tags),...records.flatMap(r=>r.tags||[])]);const selectedTag=$('channelTagFilter').value,visibleChannels=channels.filter(name=>matchesTag(tagsForChannel(name),selectedTag)||channelRecords(name).some(r=>matchesTag(r.tags,selectedTag)));$('channelCount').textContent=visibleChannels.length+' of '+channels.length+' channels';$('tagEmpty').hidden=visibleChannels.length>0||!channels.length;let cards=$('channelCards');cards.replaceChildren();for(const name of visibleChannels){const list=channelRecords(name),todayCount=list.filter(r=>r.date===today&&r.timeSource!=='logged').length,known=list.filter(r=>Number.isFinite(r.views));const b=make('button','channel-card');b.type='button';b.setAttribute('aria-label','Open '+name);let top=make('div','channel-top');top.append(make('div','avatar',avatar(name)),make('div','channel-name',name));let sum=make('div','channel-summary');for(const [n,l] of [[list.length,'Videos'],[todayCount,'Today']]){let cell=make('div');cell.append(make('strong','',String(n)),make('span','',l));sum.append(cell)}let foot=make('div','channel-foot');foot.append(make('span','',known.length?formatNum(known.reduce((s,r)=>s+r.views,0))+' tracked views':list.length?'Views unavailable · Refresh':'No videos added'),make('b','','Open channel'));b.append(top,tagList(tagsForChannel(name)),sum,foot);b.onclick=()=>openChannel(name);const tile=make('div','channel-tile'),deleteButton=make('button','button danger-outline channel-delete-btn','Delete channel');deleteButton.type='button';deleteButton.setAttribute('aria-label','Delete channel '+name);deleteButton.onclick=()=>showDeleteChannel(name);tile.append(b,deleteButton);cards.append(tile)}
+renderRefreshReport();renderActivity();renderRecent();renderChannelMatrix();renderTasks();if(!$('dailyTasksView').hidden)renderDailyTasks();if(!active)return;$('selectedTags').replaceChildren(...tagList(tagsForChannel(active)).children);let list=channelRecords(active);tagOptions($('videoTagFilter'),list.flatMap(r=>r.tags||[]));const videoTag=$('videoTagFilter').value;let known=list.filter(r=>Number.isFinite(r.views));$('channelToday').textContent=list.filter(r=>r.date===today&&r.timeSource!=='logged').length;$('channelVideos').textContent=list.length;$('channelViews').textContent=known.length?formatNum(known.reduce((s,r)=>s+r.views,0)):'—';$('coverage').textContent=known.length?known.length+' of '+list.length+' videos':list.length?'Views unavailable · Refresh':'Add a video to see views';let f=$('dateFilter').value,q=$('search').value.trim().toLowerCase(),custom=$('customDate').value;$('customDate').hidden=f!=='custom';let filtered=list.filter(r=>(!q||[r.title,r.videoId,...(r.tags||[])].join(' ').toLowerCase().includes(q))&&matchesTag(r.tags,videoTag)&&(f==='all'||r.timeSource!=='logged'&&(f==='today'&&r.date===today||f==='yesterday'&&r.date===backDate(1)||f==='week'&&r.date>=backDate(6)&&r.date<=today||f==='custom'&&r.date===custom))).sort((a,b)=>(b.date+'T'+(b.time||'')).localeCompare(a.date+'T'+(a.time||''))||b.created-a.created);
 $('resultCount').textContent=filtered.length+' video'+(filtered.length===1?'':'s');$('tableWrap').hidden=!filtered.length;$('videoEmpty').hidden=!!filtered.length;$('videoEmpty').replaceChildren(make('strong','',list.length?'No matching videos':'No videos yet'),document.createTextNode(list.length?'Try a different date, tag or search.':'Paste your first video link above.'));$('lastRefresh').textContent=lastRefresh?'Last successful refresh: '+stamp(lastRefresh):'No view refresh yet';
-let rows=$('rows');rows.replaceChildren();for(const r of filtered){let tr=make('tr'),td=make('td'),v=make('div','video'),img=make('img','thumb');img.src='https://i.ytimg.com/vi/'+r.videoId+'/mqdefault.jpg';img.alt='';img.loading='lazy';let detail=make('div'),a=make('a','',r.title||'Untitled video');a.href='https://www.youtube.com/watch?v='+r.videoId;a.target='_blank';a.rel='noopener noreferrer';detail.append(a,make('div','small',r.title?r.videoId:'Title unavailable · '+r.videoId),tagList(r.tags));v.append(img,detail);td.append(v);tr.append(td);td=make('td');td.append(make('div','num',dateText(r.date)),make('div','small',timeText(r.time)),make('div','small',r.timeSource==='youtube'?'YouTube publication time':r.timeSource==='youtube-date'?'YouTube date only':r.timeSource==='logged'?'Logged time (not publish time)':'Recorded upload time'));tr.append(td);
+let rows=$('rows');rows.replaceChildren();for(const r of filtered){let tr=make('tr'),td=make('td'),v=make('div','video'),img=make('img','thumb');img.src='https://i.ytimg.com/vi/'+r.videoId+'/mqdefault.jpg';img.alt='';img.loading='lazy';let detail=make('div'),a=make('a','',r.title||'Untitled video');a.href='https://www.youtube.com/watch?v='+r.videoId;a.target='_blank';a.rel='noopener noreferrer';detail.append(a,make('div','small',r.title?r.videoId:'Title unavailable · '+r.videoId),tagList(r.tags));v.append(img,detail);td.append(v);tr.append(td);td=make('td');td.append(make('div','num',r.timeSource==='logged'?'Publication unavailable':dateText(r.date)),make('div','small',r.timeSource==='logged'?'Logged '+dateText(r.date)+' · '+timeText(r.time):timeText(r.time)),make('div','small',['youtube','youtube-api'].includes(r.timeSource)?'YouTube publication time':r.timeSource==='youtube-date'?'YouTube date only':r.timeSource==='logged'?'Publication time unavailable · logged time only':'Recorded upload time'));tr.append(td);
 td=make('td');td.append(make('div','num',Number.isFinite(r.views)?formatNum(r.views):'—'));if(r.unavailable)td.append(make('div','small',Number.isFinite(r.views)?'Saved count · refresh failed':'YouTube count unavailable'));else if(Number.isFinite(r.delta)&&r.delta!==0)td.append(make('div','small'+(r.delta>0?' gain':''),(r.delta>0?'+':'')+formatNum(r.delta)+' since refresh'));else td.append(make('div','small',r.updated?'Updated '+stamp(r.updated):'Not fetched'));tr.append(td);
 td=make('td');let acts=make('div','actions');for(const [key,label,fn] of [['edit','Edit details',()=>editVideo(r)],['del','Delete video',()=>{if(confirm('Remove this video from your tracker?')){records=records.filter(x=>x.id!==r.id);persist();render()}}]]){let b=make('button','iconbtn');b.type='button';b.title=label;b.setAttribute('aria-label',label);b.innerHTML=icons[key];b.onclick=fn;acts.append(b)}td.append(acts);tr.append(td);rows.append(tr)}}
 $('backButton').onclick=showHome;
@@ -322,16 +373,37 @@ for(const button of document.querySelectorAll('#workspaceNav button')){
 }
 $('channelForm').onsubmit=e=>{e.preventDefault();const name=$('channelName').value.trim();if(!name)return;let tags;try{tags=parseTags($('channelTagInput').value)}catch(e){toast(e.message,true);return}let existing=channels.find(c=>fold(c)===fold(name));if(existing){openChannel(existing);toast('Channel already exists.');return}channels.push(name);setChannelTags(name,tags);persist();$('channelName').value='';$('channelTagInput').value='';openChannel(name);toast('Channel added. Paste a video link to fetch its current views.')};
 async function request(ids,mode){const res=await fetch('/api/views',{method:'POST',headers:{'Content-Type':'application/json','X-Ledger-Account':accountEmail},body:JSON.stringify({ids,mode}),cache:'no-store'});if(!res.ok)throw Error('Request unavailable');const data=await res.json();return data.items||[]}
-function withMetadata(record,item){let r={...record};if(item.title&&!r.title)r.title=item.title;if(item.publishedAt&&['logged','youtube-date'].includes(r.timeSource)){const val=item.publishedAt;if(/^\d{4}-\d{2}-\d{2}$/.test(val)){r.date=val;r.time='';r.timeSource='youtube-date'}else{const d=new Date(val);if(!Number.isNaN(d.valueOf())){r.date=dateKey(d);r.time=timeKey(d);r.timeSource='youtube'}}}return r}
+function projectPublication(record){
+ if(!record?.publishedAt||!['youtube','youtube-api'].includes(record.timeSource))return record;
+ const instant=new Date(record.publishedAt);
+ if(Number.isNaN(instant.valueOf()))return record;
+ return {...record,date:dateKey(instant),time:timeKey(instant)};
+}
+function withMetadata(record,item){
+ let r={...record};
+ if(item.title&&!r.title)r.title=item.title;
+ if(!item.publishedAt)return r;
+ const val=item.publishedAt,official=item.publicationSource==='api';
+ if(/^\d{4}-\d{2}-\d{2}$/.test(val)){
+  if(['logged','youtube-date'].includes(r.timeSource)){r.date=val;r.time='';r.timeSource='youtube-date';r.publishedAt=null}
+  return r;
+ }
+ const instant=new Date(val);
+ if(!Number.isNaN(instant.valueOf())&&(official||['logged','youtube-date'].includes(r.timeSource))){
+  r.publishedAt=instant.toISOString();r.timeSource=official?'youtube-api':'youtube';
+  r=projectPublication(r);
+ }
+ return r;
+}
 function withInitialViews(record,item){
  const next=withMetadata(record,item||{});
  if(Number.isSafeInteger(item?.views)&&item.views>=0)return {...next,views:item.views,updated:new Date().toISOString(),delta:null,unavailable:false};
  return {...next,views:null,updated:null,delta:null,unavailable:true};
 }
-$('videoForm').onsubmit=async e=>{e.preventDefault();if(adding||!active)return;const channel=active,videoId=idFromUrl($('videoUrl').value.trim());let err=$('videoError');err.hidden=true;let tags;try{tags=parseTags($('videoTagInput').value)}catch(e){err.textContent=e.message;err.hidden=false;return}if(!videoId){err.textContent='Enter a valid YouTube video or Shorts link.';err.hidden=false;return}if(records.some(r=>r.videoId===videoId)){err.textContent='This video is already in your tracker.';err.hidden=false;return}adding=true;const btn=$('addVideoBtn');btn.disabled=true;btn.textContent='Fetching details & views…';const now=new Date();let record={id:crypto.randomUUID(),channel,videoId,tags,title:'',date:dateKey(now),time:timeKey(now),timeSource:'logged',created:now.valueOf(),views:null,updated:null,delta:null,unavailable:false};try{const [item]=await request([videoId],'metadata');record=withInitialViews(record,item)}catch{record=withInitialViews(record,null)}finally{records.push(record);persist();if(active===channel){$('videoUrl').value='';$('videoTagInput').value=''}adding=false;btn.disabled=false;btn.textContent='Add video';render();toast((record.title?'Video added':'Video saved · title unavailable')+(Number.isFinite(record.views)?' · '+formatNum(record.views)+' current views saved.':' · YouTube did not provide views. Try Refresh later.')+(record.timeSource==='logged'?' Logged time used.':''),!record.title||record.unavailable)}};
+$('videoForm').onsubmit=async e=>{e.preventDefault();if(adding||!active)return;const channel=active,videoId=idFromUrl($('videoUrl').value.trim());let err=$('videoError');err.hidden=true;let tags;try{tags=parseTags($('videoTagInput').value)}catch(e){err.textContent=e.message;err.hidden=false;return}if(!videoId){err.textContent='Enter a valid YouTube video or Shorts link.';err.hidden=false;return}if(records.some(r=>r.videoId===videoId)){err.textContent='This video is already in your tracker.';err.hidden=false;return}adding=true;const btn=$('addVideoBtn');btn.disabled=true;btn.textContent='Fetching details & views…';const now=new Date();let record={id:crypto.randomUUID(),channel,videoId,tags,title:'',date:dateKey(now),time:timeKey(now),timeSource:'logged',publishedAt:null,created:now.valueOf(),views:null,updated:null,delta:null,unavailable:false};try{const [item]=await request([videoId],'metadata');record=withInitialViews(record,item)}catch{record=withInitialViews(record,null)}finally{records.push(record);persist();if(active===channel){$('videoUrl').value='';$('videoTagInput').value=''}adding=false;btn.disabled=false;btn.textContent='Add video';render();toast((record.title?'Video added':'Video saved · title unavailable')+(Number.isFinite(record.views)?' · '+formatNum(record.views)+' current views saved.':' · YouTube did not provide views. Try Refresh later.')+(record.timeSource==='logged'?' Logged time used.':''),!record.title||record.unavailable)}};
 function editVideo(r){editing=r.id;$('editTitle').value=r.title||'';$('editTags').value=(r.tags||[]).join(', ');$('editTagError').hidden=true;$('editDate').value=r.timeSource==='logged'?'':r.date||'';$('editTime').value=r.timeSource==='logged'?'':r.time||'';$('editDialog').showModal()}
 $('cancelEdit').onclick=()=>$('editDialog').close();
-$('editForm').onsubmit=e=>{e.preventDefault();let tags;try{tags=parseTags($('editTags').value)}catch(e){$('editTagError').textContent=e.message;$('editTagError').hidden=false;return}records=records.map(r=>{if(r.id!==editing)return r;let date=$('editDate').value,time=$('editTime').value;return {...r,tags,title:$('editTitle').value.trim(),...(date?{date,time,timeSource:'recorded'}:{})}});persist();$('editDialog').close();render()};
+$('editForm').onsubmit=e=>{e.preventDefault();let tags;try{tags=parseTags($('editTags').value)}catch(e){$('editTagError').textContent=e.message;$('editTagError').hidden=false;return}records=records.map(r=>{if(r.id!==editing)return r;let date=$('editDate').value,time=$('editTime').value;return {...r,tags,title:$('editTitle').value.trim(),...(date&&(date!==r.date||time!==r.time)?{date,time,timeSource:'recorded',publishedAt:null}:{})}});persist();$('editDialog').close();render()};
 $('channelTagFilter').onchange=render;
 $('videoTagFilter').onchange=render;
 $('editChannelTags').onclick=()=>{if(!active)return;$('channelTagEdit').value=tagsForChannel(active).join(', ');$('channelTagError').hidden=true;$('channelTagDialog').showModal()};
