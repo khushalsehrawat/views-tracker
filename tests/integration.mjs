@@ -60,20 +60,23 @@ try{
  assert.equal((await call('/api/state','GET',undefined,b,url,a.email)).status,409);
  assert.equal((await (await call('/api/state','GET',undefined,b)).json()).data.records.length,0);
  const saved=await (await call('/api/state','GET',undefined,a)).json();assert.equal(saved.revision,1);assert.equal(saved.data.records[0].views,400);
- assert.deepEqual(saved.data.channelTags,[]);assert.deepEqual(saved.data.tasks,[]);assert.deepEqual(saved.data.records[0].tags,[]);
- const tagged={...data,tasks:[{id:'campaign-task',name:'Campaign review',link:'https://discord.com/channels/123/456',tags:['US','Comedy','High priority'],status:'doing',created:Date.now()}],channelTags:[{channel:'example',tags:['  Campaign A  ','US','campaign a']}],records:[{...data.records[0],tags:['Editor 1','Comedy','comedy']}]};
+ assert.deepEqual(saved.data.channelTags,[]);assert.deepEqual(saved.data.tasks,[]);assert.deepEqual(saved.data.dailyTasks,[]);assert.deepEqual(saved.data.records[0].tags,[]);
+ const tagged={...data,dailyTasks:[{date:'2026-12-30',made:true,uploaded:false},{date:'2026-12-31',made:true,uploaded:true}],tasks:[{id:'campaign-task',name:'Campaign review',link:'https://discord.com/channels/123/456',tags:['US','Comedy','High priority'],status:'doing',created:Date.now()}],channelTags:[{channel:'example',tags:['  Campaign A  ','US','campaign a']}],records:[{...data.records[0],tags:['Editor 1','Comedy','comedy']}]};
  const saveTagged=payload=>call('/api/state','PUT',{revision:1,data:payload},a);
  assert.equal((await saveTagged({...tagged,channelTags:[{channel:'unknown',tags:['Private']}]})).status,400);
  assert.equal((await saveTagged({...tagged,records:[{...tagged.records[0],tags:['x'.repeat(41)]}]})).status,400);
  assert.equal((await saveTagged({...tagged,tasks:[{...tagged.tasks[0],link:'javascript:alert(1)'}]})).status,400);
  assert.equal((await saveTagged({...tagged,tasks:[{...tagged.tasks[0],status:'unknown'}]})).status,400);
+ assert.equal((await saveTagged({...tagged,dailyTasks:[{date:'2026-02-30',made:true,uploaded:false}]})).status,400);
+ assert.equal((await saveTagged({...tagged,dailyTasks:[{date:'2026-12-30',made:'yes',uploaded:false}]})).status,400);
+ assert.equal((await saveTagged({...tagged,dailyTasks:[tagged.dailyTasks[0],tagged.dailyTasks[0]]})).status,400);
  assert.equal((await saveTagged({...tagged,tasks:[{...tagged.tasks[0],tags:['x'.repeat(41)]}]})).status,400);
  assert.equal((await saveTagged({...tagged,tasks:[{...tagged.tasks[0],tags:Array.from({length:13},(_,i)=>'Tag '+i)}]})).status,400);
  assert.equal((await saveTagged({...tagged,tasks:[{...tagged.tasks[0],tags:[' US ','Comedy','us','High priority']}]})).status,200);
  const savedTags=(await (await call('/api/state','GET',undefined,a)).json()).data;
  assert.deepEqual(savedTags.channelTags,[{channel:'Example',tags:['Campaign A','US']}]);
- assert.deepEqual(savedTags.records[0].tags,['Editor 1','Comedy']);assert.deepEqual(savedTags.tasks,tagged.tasks);
- const otherState=(await (await call('/api/state','GET',undefined,b)).json()).data;assert.deepEqual(otherState.channelTags,[]);assert.deepEqual(otherState.tasks,[]);
+ assert.deepEqual(savedTags.records[0].tags,['Editor 1','Comedy']);assert.deepEqual(savedTags.tasks,tagged.tasks);assert.deepEqual(savedTags.dailyTasks,tagged.dailyTasks);
+ const otherState=(await (await call('/api/state','GET',undefined,b)).json()).data;assert.deepEqual(otherState.channelTags,[]);assert.deepEqual(otherState.tasks,[]);assert.deepEqual(otherState.dailyTasks,[]);
 
  assert.equal((await call('/api/legacy/import','POST',{password:'incorrect'},b)).status,403);
  assert.equal((await call('/api/legacy/import','POST',{password:'legacy-test-password'},b)).status,200);
@@ -84,7 +87,7 @@ try{
  assert.equal((await call('/api/auth/logout','POST',{},a)).status,200);
  assert.equal((await call('/api/state','GET',undefined,a)).status,401);
  const login=await call('/api/auth/login','POST',{email:a.email,password});assert.equal(login.status,200);const renewed={email:a.email,cookie:login.headers.get('set-cookie').split(';')[0]};
- const restored=(await (await call('/api/state','GET',undefined,renewed)).json()).data;assert.equal(restored.records[0].views,400);assert.deepEqual(restored.records[0].tags,['Editor 1','Comedy']);assert.deepEqual(restored.channelTags,[{channel:'Example',tags:['Campaign A','US']}]);assert.deepEqual(restored.tasks,tagged.tasks);
+ const restored=(await (await call('/api/state','GET',undefined,renewed)).json()).data;assert.equal(restored.records[0].views,400);assert.deepEqual(restored.records[0].tags,['Editor 1','Comedy']);assert.deepEqual(restored.channelTags,[{channel:'Example',tags:['Campaign A','US']}]);assert.deepEqual(restored.tasks,tagged.tasks);assert.deepEqual(restored.dailyTasks,tagged.dailyTasks);
  // Exact views are still available when the player omits viewCount.
  const {parseVideo}=await import('../youtube.js');
  const player='<script>var ytInitialPlayerResponse = '+JSON.stringify({playabilityStatus:{status:'OK'},videoDetails:{videoId:'abcdefghijk',title:'Test'}})+'</script>';
@@ -126,7 +129,7 @@ try{
  const first=(await (await call('/api/admin/overview?search=Example','GET',undefined,admin)).json());
  assert.equal(first.matched,2); // both account emails contain example.com
  const specific=(await (await call('/api/admin/overview?search=Old%20channel','GET',undefined,admin)).json());assert.equal(specific.matched,1);assert.equal(specific.users[0].email,b.email);
- const userDetail=await (await call('/api/admin/users/1','GET',undefined,admin)).json();assert.equal(userDetail.user.email,a.email);assert.equal(userDetail.data.records[0].views,400);assert.deepEqual(userDetail.data.records[0].tags,['Editor 1','Comedy']);assert.ok(!JSON.stringify(userDetail).includes('password_hash'));assert.equal(userDetail.data.tasks,undefined);
+ const userDetail=await (await call('/api/admin/users/1','GET',undefined,admin)).json();assert.equal(userDetail.user.email,a.email);assert.equal(userDetail.data.records[0].views,400);assert.deepEqual(userDetail.data.records[0].tags,['Editor 1','Comedy']);assert.ok(!JSON.stringify(userDetail).includes('password_hash'));assert.equal(userDetail.data.tasks,undefined);assert.equal(userDetail.data.dailyTasks,undefined);
  assert.equal((await call('/api/admin/users/1','DELETE',{},admin)).status,404);
  assert.equal((await call('/api/state','GET',undefined,admin)).status,401);
  assert.equal((await call('/api/admin/users/1/channels','DELETE',{channel:'Example',revision:userDetail.revision},renewed)).status,401);
@@ -142,7 +145,7 @@ try{
  const adminRemoval=await call('/api/admin/users/1/channels','DELETE',{channel:'example',revision:aState.revision+1},admin);assert.equal(adminRemoval.status,200);
  const removal=await adminRemoval.json();assert.equal(removal.deletedVideos,1);assert.deepEqual(removal.data.channels,['Keep me']);assert.equal(removal.data.records[0].views,321);assert.equal(removal.data.tasks,undefined);assert.deepEqual(removal.data.channelTags,[{channel:'Keep me',tags:['Keep']}]);assert.equal(removal.data.lastRun,null);assert.equal(removal.data.lastRefresh,'2026-12-30T12:00:00.000Z');
  assert.equal((await call('/api/state','PUT',{revision:aState.revision+1,data:taggedKeep},renewed)).status,409);
- const retained=(await (await call('/api/state','GET',undefined,renewed)).json()).data;assert.deepEqual(retained.channels,['Keep me']);assert.deepEqual(retained.tasks,tagged.tasks);
+ const retained=(await (await call('/api/state','GET',undefined,renewed)).json()).data;assert.deepEqual(retained.channels,['Keep me']);assert.deepEqual(retained.tasks,tagged.tasks);assert.deepEqual(retained.dailyTasks,tagged.dailyTasks);
  assert.equal((await call('/api/admin/users/1/channels','DELETE',{channel:'Example',revision:removal.revision},admin)).status,404);
  const resetPath='/api/admin/users/1/password',newPassword='NewTest5678',resetBody={newPassword,confirmPassword:newPassword,administratorPassword:'admin-test-only-password'};
  assert.equal((await call(resetPath,'POST',resetBody)).status,401);
@@ -195,6 +198,12 @@ try{
  element('confirmUserPassword').value='NewTest5678';
  await element('resetPasswordForm').onsubmit({preventDefault(){}});assert.equal(calls.length,1);assert.equal(calls[0].path,'/users/1/password');assert.equal(calls[0].method,'POST');assert.equal(element('resetPasswordPanel').open,false);assert.equal(element('newUserPassword').value,'');assert.match(messages[0],/Password changed/);
  const js=await readFile('public/app.js','utf8');
+ const dayHelper=js.slice(js.indexOf('function dailyMonthRows('),js.indexOf('function dailyToggle('));
+ const dayContext=vm.createContext({Date,Map,dateKey:d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')});vm.runInContext(dayHelper,dayContext);
+ const dayRows=dayContext.dailyMonthRows(2026,11,[{date:'2026-12-01',made:true,uploaded:true},{date:'2026-12-02',made:true,uploaded:false}], '2026-12-03');
+ assert.equal(dayRows.length,31);assert.equal(dayRows[0].status,'Complete');assert.equal(dayRows[1].status,'Missed');assert.equal(dayRows[1].made,true);assert.equal(dayRows[2].status,'Pending');assert.equal(dayRows[3].status,'Upcoming');
+ assert.equal(dayContext.dailyMonthRows(2026,11,[],'2026-12-04')[2].status,'Missed');
+ assert.equal(dayContext.dailyMonthRows(2028,1,[],'2028-02-15').length,29);
  const taskHelper=js.slice(js.indexOf('function normalizeTask('),js.indexOf('function canEditTask('));
  const taskContext=vm.createContext({URL,Date,Number,Error});vm.runInContext(js.slice(js.indexOf('const fold='),js.indexOf('const tagsForChannel=')),taskContext);vm.runInContext(taskHelper,taskContext);
  assert.equal(taskContext.normalizeTask({id:'test',name:' Campaign ',link:'https://example.com/work',status:'todo'}).name,'Campaign');

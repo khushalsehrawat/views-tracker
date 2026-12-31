@@ -12,7 +12,7 @@ const databaseUrl=process.env.DATABASE_URL;
 const adminEmail=(process.env.ADMIN_PANEL_EMAIL||'').trim().toLowerCase(),adminPassword=process.env.ADMIN_PANEL_PASSWORD||'';
 const adminConfigured=()=>validEmail(adminEmail)&&adminPassword.length>=12&&adminPassword.length<=256;
 const legacyConfigured=typeof password==='string'&&password.length>=12;
-const emptyState=()=>({records:[],channels:[],channelTags:[],tasks:[],lastRefresh:null,lastRun:null});
+const emptyState=()=>({records:[],channels:[],channelTags:[],tasks:[],dailyTasks:[],lastRefresh:null,lastRun:null});
 const dbConfigured=!!(databaseUrl||(process.env.DB_NAME&&process.env.DB_USER&&process.env.DB_PASSWORD!==undefined));
 let pool,dbInit;
 async function init(){
@@ -210,7 +210,7 @@ app.get('/api/admin/users/:id',async(req,res)=>{
   const [rows]=await pool.execute('SELECT u.id,u.email,u.created_at,s.payload,s.revision FROM ledger_users u LEFT JOIN ledger_user_state s ON s.user_id=u.id WHERE u.id=?',[req.params.id]);
   if(!rows.length)return res.status(404).json({error:'User not found.'});
   const data=adminState(rows[0].payload),user=summarizeUser(rows[0],data);
-  res.json({user,data:data?{...data,tasks:undefined}:null,revision:rows[0].revision??null});
+  res.json({user,data:data?{...data,tasks:undefined,dailyTasks:undefined}:null,revision:rows[0].revision??null});
  }catch(e){console.error('Admin user details failed:',e.code||e.name);res.status(503).json({error:'Could not load user details.'})}
 });
 // Administrator channel deletion is scoped to one selected account.
@@ -276,6 +276,19 @@ function cleanTasks(value){
  }
  return tasks;
 }
+// Daily checklist stores only explicitly checked items; missed days are derived
+// from the calendar, so crossing midnight requires no database write.
+function cleanDailyTasks(value){
+ if(value===undefined||value===null)return [];
+ if(!Array.isArray(value)||value.length>3660)throw Error('Invalid daily checklist');
+ const seen=new Set(),result=[];
+ for(const item of value){
+  if(!item||typeof item.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(item.date)||!Number.isFinite(Date.parse(item.date+'T00:00:00Z'))||new Date(item.date+'T00:00:00Z').toISOString().slice(0,10)!==item.date||typeof item.made!=='boolean'||typeof item.uploaded!=='boolean'||seen.has(item.date))throw Error('Invalid daily checklist entry');
+  seen.add(item.date);
+  if(item.made||item.uploaded)result.push({date:item.date,made:item.made,uploaded:item.uploaded});
+ }
+ return result.sort((a,b)=>a.date.localeCompare(b.date));
+}
 function cleanState(value){
  if(!value||typeof value!=='object'||!Array.isArray(value.records)||!Array.isArray(value.channels)||value.records.length>5000||value.channels.length>500)throw Error('Invalid tracker data');
  const channels=[...new Set(value.channels.map(c=>text(c,100).trim()).filter(Boolean))],records=[],ids=new Set(),videos=new Set();
@@ -298,7 +311,7 @@ function cleanState(value){
    seen.add(channel.toLowerCase());const tags=cleanTags(entry.tags);if(tags.length)channelTags.push({channel,tags});
   }
  }
- return {channels,channelTags,records,tasks:cleanTasks(value.tasks),lastRefresh:iso(value.lastRefresh),lastRun};
+ return {channels,channelTags,records,tasks:cleanTasks(value.tasks),dailyTasks:cleanDailyTasks(value.dailyTasks),lastRefresh:iso(value.lastRefresh),lastRun};
 }
 async function deleteTrackedChannel(req,res,userId,byAdmin=false){
  const channel=req.body?.channel,revision=req.body?.revision;
@@ -317,7 +330,7 @@ async function deleteTrackedChannel(req,res,userId,byAdmin=false){
   if(!result.affectedRows)return res.status(409).json({error:'Records changed. Refresh before confirming deletion again.'});
   const deletedVideos=before-data.records.length;
   if(byAdmin)console.info('Admin channel removal: user ID '+userId+', video records removed '+deletedVideos);
-  res.json({revision:revision+1,data:byAdmin?{...data,tasks:undefined}:data,deletedVideos});
+  res.json({revision:revision+1,data:byAdmin?{...data,tasks:undefined,dailyTasks:undefined}:data,deletedVideos});
  }catch(e){console.error('Channel removal failed:',e.code||e.name);res.status(503).json({error:'Could not delete channel. No confirmed deletion; refresh and check before retrying.'})}
 }
 app.delete('/api/channels',(req,res)=>deleteTrackedChannel(req,res,req.user.id));

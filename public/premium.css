@@ -302,3 +302,39 @@ dialog::backdrop{background:#17271b65}
 @media(max-width:550px){.task-table{min-width:0;table-layout:fixed}.task-table th:first-child{width:38%}.task-table th:nth-child(2){width:33%}.task-table th:nth-child(3){width:14%}.task-table th:nth-child(4){width:15%}.task-table th,.task-table td{padding:8px 4px;font-size:11px}.task-status{width:100%;font-size:11px;padding:4px 2px}.task-actions{flex-direction:column;gap:1px}.task-name{max-width:none;word-break:break-word}.task-link{width:28px;height:28px}.task-table th:last-child{letter-spacing:0}}
 
 .task-form{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.2fr) auto}.task-filters{grid-template-columns:minmax(0,1fr) minmax(0,160px) minmax(0,180px)}.task-name .tag-list{margin-top:5px}.task-title{overflow-wrap:anywhere}.task-name .tag-chip{font-weight:500}@media(max-width:900px){.task-form{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.task-form,.task-filters{grid-template-columns:1fr}.task-form button{grid-column:auto}}
+
+/* Monthly production checklist */
+.dashboard-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.daily-open{display:inline-flex;align-items:center;gap:14px;font-weight:700;color:var(--terra);border-color:var(--terra)}
+.daily-task-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:18px 0 24px}
+.daily-task-heading h1{font-size:clamp(32px,4.5vw,48px);line-height:1.1}
+.daily-task-heading p:not(.workspace-date){margin-top:8px;color:var(--muted)}
+.daily-task-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:24px}
+.daily-checklist-panel{padding:20px 24px}
+.daily-month-nav{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px}
+.daily-month-nav h2{font-size:clamp(19px,2.5vw,26px);text-align:center}
+.daily-month-nav .button{min-width:40px}
+.daily-legend{display:flex;flex-wrap:wrap;gap:12px 20px;padding:12px 0;border-top:1px solid var(--line);color:var(--muted);font-size:13px}
+.daily-legend>span{display:flex;align-items:center;gap:6px}
+.daily-key,.daily-check{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:7px;border:1px solid;font-size:21px;font-weight:700;line-height:1;transition:background .14s,transform .14s}
+.daily-key{width:22px;height:22px;font-size:15px}
+.daily-check:not(:disabled):hover{transform:scale(1.06);box-shadow:0 2px 8px #26312a20}
+.daily-key.complete,.daily-check.complete{background:#e2f1e4;color:#23663b;border-color:#a6cdae}
+.daily-key.missed,.daily-check.missed{background:#f9e9e6;color:#a74335;border-color:#e8c4ba}
+.daily-key.pending,.daily-check.pending{background:#fff9ef;color:#916d36;border-color:#e8d5ad}
+.daily-key.future,.daily-check.future{background:#f3f2ee;color:#898b82;border-color:#e4e4dd;opacity:.8}
+.daily-checklist{width:100%;border-collapse:collapse;table-layout:fixed}
+.daily-checklist th,.daily-checklist td{padding:11px 8px;text-align:center;border-bottom:1px solid var(--line)}
+.daily-checklist th:first-child{text-align:left;width:30%}
+.daily-checklist thead th{color:var(--muted);font-size:12px;font-weight:650}
+.daily-checklist tbody th{font-size:14px;font-weight:600}
+.daily-checklist .daily-today{background:#f5ece2}
+.daily-upcoming{color:var(--muted)}
+.daily-today-label{display:block;color:var(--terra);font-size:11px;font-weight:650}
+.daily-day-status{display:inline-block;font-size:12px;font-weight:650;padding:4px 8px;border-radius:5px}
+.daily-day-status.complete{background:#e2f1e4;color:#23663b}
+.daily-day-status.missed{background:#f9e9e6;color:#a74335}
+.daily-day-status.pending,.daily-day-status.in-progress{background:#fff2dc;color:#916d36}
+.daily-day-status.upcoming{color:var(--muted)}
+.daily-note{font-size:13px;color:var(--muted);margin-top:18px}
+@media(max-width:700px){.daily-task-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.daily-checklist-panel{padding:14px}.daily-checklist th,.daily-checklist td{padding:9px 3px}.daily-checklist th:first-child{width:31%}.daily-checklist tbody th,.daily-day-status{font-size:11px}.daily-day-status{padding:3px 4px}.daily-check{width:30px;height:30px}.daily-task-heading{align-items:flex-start}.daily-task-heading .button{white-space:nowrap}.dashboard-actions{width:100%}.dashboard-actions .button{flex:1}}

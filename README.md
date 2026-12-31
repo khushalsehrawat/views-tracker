@@ -42,3 +42,6 @@ Password storage compatibility: new scrypt hashes use 32-byte keys and occupy 97
 
 ### Reliable video view counts
 The default no-key mode attempts public watch-page metadata and exact primary-video count text. YouTube sometimes restricts hosting-server requests, so a count is not guaranteed. For the official source, enable YouTube Data API v3 in Google Cloud, create an API key restricted to YouTube Data API v3, and set YOUTUBE_API_KEY in Hostinger environment variables. Do not commit the key. The app uses the official API for a batch of video IDs when configured and falls back to public metadata if the API request fails. The home total and channel totals include only tracked videos with known counts; new empty channels have no count, and missing counts are not treated as zero. Refresh remains manual.
+
+### Daily tasks
+Open Daily tasks from the dashboard or navigation. The monthly checklist has independent Video made and Uploaded ticks for each calendar date. Unchecked past dates display crosses, the current date remains pending, and future dates cannot be checked. This is calculated in the browser local timezone; only explicit checks are saved, and no automatic YouTube refresh is triggered. Past dates may be corrected. Previous months are accessible; records are private per account and preserved in JSON backups without database migration.
