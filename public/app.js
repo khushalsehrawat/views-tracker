@@ -48,7 +48,7 @@ function persist(){if(!cloudReady)return false;pending=JSON.parse(JSON.stringify
 $('retrySave').onclick=()=>flush();
 window.addEventListener('beforeunload',event=>{if(saving||pending){event.preventDefault();event.returnValue=''}});
 async function loadCloud(){
- try{const res=await fetch('/api/state',{cache:'no-store',headers:{'X-Ledger-Account':accountEmail}});if(!res.ok)throw Error();const obj=await res.json();revision=obj.revision;records=obj.data.records||[];channels=obj.data.channels||[];channelTags=obj.data.channelTags||[];lastRefresh=obj.data.lastRefresh||null;lastRun=obj.data.lastRun||null;cloudReady=true;$('trackerMain').hidden=false;status('Saved to database');setRefresh();render();$('activityScroll').scrollLeft=$('activityScroll').scrollWidth}
+ try{const res=await fetch('/api/state',{cache:'no-store',headers:{'X-Ledger-Account':accountEmail}});if(!res.ok)throw Error();const obj=await res.json();revision=obj.revision;records=obj.data.records||[];channels=obj.data.channels||[];channelTags=obj.data.channelTags||[];lastRefresh=obj.data.lastRefresh||null;lastRun=obj.data.lastRun||null;cloudReady=true;$('trackerMain').hidden=false;$('workspaceNav').hidden=false;status('Saved to database');setRefresh();render();$('activityScroll').scrollLeft=$('activityScroll').scrollWidth}
  catch{status('Database unavailable','Could not load your database. Check Hostinger database settings and reload. No existing data was overwritten.')}
 }
 function importBackup(data){
@@ -91,8 +91,8 @@ const icons={edit:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 function avatar(name){let words=name.trim().split(/\s+/);return (words.length>1?words[0][0]+words[1][0]:name.slice(0,2)).toUpperCase()}
 function setRefresh(text='Refresh all views'){for(const b of document.querySelectorAll('.refresh')){b.disabled=refreshing;b.innerHTML=refreshIcon+'<span></span>';b.lastElementChild.textContent=text;if(refreshing)b.firstElementChild.classList.add('spinner')}}
 function channelRecords(name){return records.filter(r=>fold(r.channel)===fold(name))}
-function showHome(){active=null;$('homeView').hidden=false;$('channelView').hidden=true;render();$('activityScroll').scrollLeft=$('activityScroll').scrollWidth;window.scrollTo(0,0)}
-function openChannel(name){active=name;$('homeView').hidden=true;$('channelView').hidden=false;$('search').value='';$('dateFilter').value='all';$('customDate').hidden=true;$('videoError').hidden=true;$('videoUrl').value='';$('videoTagInput').value='';$('videoTagFilter').value='';$('selectedName').textContent=name;$('selectedAvatar').textContent=avatar(name);render();window.scrollTo(0,0)}
+function showHome(){active=null;for(const button of document.querySelectorAll('#workspaceNav button'))button.classList.toggle('nav-active',button.dataset.section==='homeView');$('homeView').hidden=false;$('channelView').hidden=true;render();$('activityScroll').scrollLeft=$('activityScroll').scrollWidth;window.scrollTo(0,0)}
+function openChannel(name){active=name;for(const button of document.querySelectorAll('#workspaceNav button'))button.classList.toggle('nav-active',button.dataset.section==='channelsSection');$('homeView').hidden=true;$('channelView').hidden=false;$('search').value='';$('dateFilter').value='all';$('customDate').hidden=true;$('videoError').hidden=true;$('videoUrl').value='';$('videoTagInput').value='';$('videoTagFilter').value='';$('selectedName').textContent=name;$('selectedAvatar').textContent=avatar(name);render();window.scrollTo(0,0)}
 let activityDate=null;
 function dailyEntries(data,days,now=new Date()){
  const buckets=new Map();
@@ -173,6 +173,16 @@ let rows=$('rows');rows.replaceChildren();for(const r of filtered){let tr=make('
 td=make('td');td.append(make('div','num',Number.isFinite(r.views)?formatNum(r.views):'—'));if(r.unavailable)td.append(make('div','small',Number.isFinite(r.views)?'Saved count · refresh failed':'Refresh unavailable'));else if(Number.isFinite(r.delta)&&r.delta!==0)td.append(make('div','small'+(r.delta>0?' gain':''),(r.delta>0?'+':'')+formatNum(r.delta)+' since refresh'));else td.append(make('div','small',r.updated?'Updated '+stamp(r.updated):'Not fetched'));tr.append(td);
 td=make('td');let acts=make('div','actions');for(const [key,label,fn] of [['edit','Edit details',()=>editVideo(r)],['del','Delete video',()=>{if(confirm('Remove this video from your tracker?')){records=records.filter(x=>x.id!==r.id);persist();render()}}]]){let b=make('button','iconbtn');b.type='button';b.title=label;b.setAttribute('aria-label',label);b.innerHTML=icons[key];b.onclick=fn;acts.append(b)}td.append(acts);tr.append(td);rows.append(tr)}}
 $('homeButton').onclick=$('backButton').onclick=showHome;
+$('workspaceDate').textContent=new Intl.DateTimeFormat('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(new Date());
+for(const button of document.querySelectorAll('#workspaceNav button')){
+ button.onclick=()=>{
+  if(!cloudReady)return;
+  if(active)showHome();
+  for(const other of document.querySelectorAll('#workspaceNav button'))other.classList.toggle('nav-active',other===button);
+  if(button.dataset.section==='homeView')window.scrollTo({top:0,behavior:'smooth'});
+  else $(button.dataset.section).scrollIntoView({behavior:'smooth',block:'start'});
+ };
+}
 $('channelForm').onsubmit=e=>{e.preventDefault();const name=$('channelName').value.trim();if(!name)return;let tags;try{tags=parseTags($('channelTagInput').value)}catch(e){toast(e.message,true);return}let existing=channels.find(c=>fold(c)===fold(name));if(existing){openChannel(existing);toast('Channel already exists.');return}channels.push(name);setChannelTags(name,tags);persist();$('channelName').value='';$('channelTagInput').value='';openChannel(name);toast('Channel added.')};
 async function request(ids,mode){const res=await fetch('/api/views',{method:'POST',headers:{'Content-Type':'application/json','X-Ledger-Account':accountEmail},body:JSON.stringify({ids,mode}),cache:'no-store'});if(!res.ok)throw Error('Request unavailable');const data=await res.json();return data.items||[]}
 function withMetadata(record,item){let r={...record};if(item.title&&!r.title)r.title=item.title;if(item.publishedAt&&['logged','youtube-date'].includes(r.timeSource)){const val=item.publishedAt;if(/^\d{4}-\d{2}-\d{2}$/.test(val)){r.date=val;r.time='';r.timeSource='youtube-date'}else{const d=new Date(val);if(!Number.isNaN(d.valueOf())){r.date=dateKey(d);r.time=timeKey(d);r.timeSource='youtube'}}}return r}
