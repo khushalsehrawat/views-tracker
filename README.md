@@ -1,26 +1,23 @@
 # Upload Ledger / Views Tracker
 
-A channel-first YouTube upload dashboard for Hostinger Node.js hosting. It includes channel management, daily activity, Today & Yesterday views, manual refresh and the net view change since the previous successful counts. Records are saved to MySQL, not browser local storage.
+A premium dark creator workspace for tracking YouTube channels, upload schedules and manual view refreshes. Each email/password account has its own MySQL-backed records and analytics.
 
 ## Deploy to Hostinger
-
-1. In Hostinger hPanel, open your Node.js web application and connect this repository, branch `main`.
-2. Select Express, Node.js 22.x or newer, repository root, entry file `server.js`. Install dependencies with `npm install`; start with `npm start`. There is no frontend build step.
-3. On the Hostinger database page, create/assign a MySQL database. Use the injected `DATABASE_URL`, or configure the separate `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` variables.
-4. Configure `ADMIN_USERNAME`, a unique `ADMIN_PASSWORD` of at least 12 characters, `NODE_ENV=production`, and `APP_ORIGIN` equal to the website's HTTPS origin (no trailing slash). The entry point listens on Hostinger's `PORT` environment variable.
-5. Deploy/redeploy. Open the HTTPS website and sign in using the browser prompt. No actual credentials belong in the repository. The database table and initial row are created on startup.
-6. Confirm `/health` returns `{"status":"ok"}`, add a test channel, reload, and confirm it persists. Test from another device.
+1. Connect the **Node.js web application** to this repository, branch `main`. Express, Node.js 22.x or newer, repository root, entry file `server.js`, npm. No frontend build step.
+2. Assign the existing MySQL database and configure `DATABASE_URL` or `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`. Keep all secrets in the hosting environment.
+3. Set `NODE_ENV=production` and `APP_ORIGIN` to the exact HTTPS website origin (no trailing slash). Keep the previous `ADMIN_PASSWORD` only if migration of old records is needed. `ADMIN_USERNAME` is no longer used.
+4. Deploy/redeploy. The app automatically creates the new users, sessions and per-user state tables without deleting the previous table. Check `/live` and `/health` before testing signup, login and persistence across browsers.
+5. Register an account with an email address and a unique password of at least 12 characters. The website does not send verification or password-reset emails; email ownership is not verified. Add email verification and recovery before a wider public launch.
 
 ## Transfer existing tracker data
+The old single-dashboard table remains intact. If it contains data and the prior admin password is configured, sign up, open your empty account and click **Import previous tracker**. Enter the prior administrator password to copy the legacy records; no other account can import without that password. Remove that environment variable after migration if no longer needed.
 
-Open the original ChatGPT Site in the browser where you saved the records. Click **Backup records** on its homepage. In the Hostinger dashboard, click **Import backup** and select that JSON file. Existing database records are kept; duplicate YouTube IDs are skipped. You can export a JSON backup anytime. This avoids transferring your records to public GitHub.
+Alternatively, export **Backup records** from the original tracker and import the JSON into your new account. Duplicate video IDs are skipped. Exported backups are private and must not be committed to GitHub.
 
-## Storage and security
+## Security and storage
+Passwords are salted and hashed using scrypt; session tokens are random, stored as digests, with HttpOnly, Secure (production) and SameSite cookies, a 30-day lifetime and logout revocation. Requests use origin checks and account-scoped database queries; authentication attempts are limited in-process. Versioned state rejects stale writes. An account-change header prevents an old browser tab from saving into a different signed-in account. Use HTTPS. Back up the MySQL database regularly; email/password verification and recovery are not implemented.
 
-The app is intended for one password-protected personal dashboard. Every application route except the non-sensitive health endpoint requires HTTP Basic authentication. Use HTTPS and a strong password. Keep credentials in Hostinger environment variables. The database uses a single versioned state record; stale writes are rejected to prevent cross-device overwrites. If a save conflicts, download a backup from the conflicting tab, then reload and import if needed.
-
-View refresh is explicitly initiated by the user. Public YouTube watch-page metadata and oEmbed are used without a YouTube API key. YouTube may block or omit data, in which case the previous counts are retained. The first successful count is a baseline, not counted as growth. Exact publication time is shown when exposed; otherwise logged time/date is labeled. Today/yesterday totals are cumulative views of the videos in each upload cohort, not views received in that calendar day.
+View refresh happens only when the user clicks a refresh button. Public YouTube watch-page data and oEmbed are used without a YouTube API key. YouTube may block or omit metadata; saved counts are retained, and the first successful count establishes a baseline. Exact publication time is shown when exposed; otherwise recorded time/date is labeled. Today/yesterday totals are cumulative views of videos uploaded on those dates, not views earned on those days.
 
 ## Local development
-
-Use Node.js 22+, MySQL and environment variables in a local `.env` file. Run `npm install`, then `node --env-file=.env server.js`. During local testing set `NODE_ENV=development` and `APP_ORIGIN=http://localhost:3000`. Do not commit `.env` or exported backups. Use `npm run check` for JavaScript syntax checks.
+Node 22+, MySQL, `npm install`, `node --env-file=.env server.js`. Set `NODE_ENV=development` and `APP_ORIGIN=http://localhost:3000` for local testing. Never commit credentials. Use `npm run check` and, with Node 24, `node --experimental-test-module-mocks tests/integration.mjs` to test simulated DB and YouTube behavior.

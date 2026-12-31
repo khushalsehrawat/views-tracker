@@ -2,28 +2,61 @@ import {mock} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
-let stored={revision:0,payload:JSON.stringify({records:[],channels:[],lastRefresh:null,lastRun:null})};
-mock.module('mysql2/promise',{defaultExport:{createPool:()=>({query:async()=>[[]],execute:async(sql,args)=>{if(sql.startsWith('INSERT IGNORE'))return [{affectedRows:1}];if(sql.startsWith('SELECT'))return [[{...stored}]];if(sql.startsWith('UPDATE')){if(stored.revision!==args[1])return [{affectedRows:0}];stored={payload:args[0],revision:stored.revision+1};return [{affectedRows:1}]}throw Error('Unexpected SQL')}})}});
-process.env.ADMIN_USERNAME='tester';process.env.ADMIN_PASSWORD='test-only-example-password';process.env.DATABASE_URL='mysql://test:test@127.0.0.1/test';process.env.NODE_ENV='development';process.env.PORT='31001';process.env.APP_ORIGIN='http://127.0.0.1:31001';
+const users=new Map(),states=new Map(),sessions=new Map();
+const legacy={channels:['Old channel'],records:[],lastRefresh:null,lastRun:null};
+const execute=async(sql,args=[])=>{
+ if(sql.startsWith('INSERT INTO ledger_users')){if(users.has(args[0]))throw Object.assign(Error('duplicate'),{code:'ER_DUP_ENTRY'});const id=users.size+1;users.set(args[0],{id,email:args[0],password_hash:args[1]});return [{insertId:id}]}
+ if(sql.startsWith('INSERT INTO ledger_user_state')){states.set(args[0],{revision:0,payload:args[1]});return [{affectedRows:1}]}
+ if(sql.startsWith('SELECT id,email,password_hash'))return [[users.get(args[0])].filter(Boolean)];
+ if(sql.startsWith('INSERT INTO ledger_sessions')){sessions.set(args[0],args[1]);return [{affectedRows:1}]}
+ if(sql.startsWith('DELETE FROM ledger_sessions WHERE token_hash')){sessions.delete(args[0]);return [{affectedRows:1}]}
+ if(sql.startsWith('DELETE FROM ledger_sessions WHERE expires_at'))return [{affectedRows:0}];
+ if(sql.startsWith('SELECT u.id,u.email')){const user=[...users.values()].find(u=>u.id===sessions.get(args[0]));return [[user].filter(Boolean)]}
+ if(sql.startsWith('SELECT revision,payload'))return [[states.get(args[0])].filter(Boolean)];
+ if(sql.startsWith('SELECT payload FROM upload_ledger_state'))return [[{payload:JSON.stringify(legacy)}]];
+ if(sql.startsWith('UPDATE ledger_user_state')){const state=states.get(args[1]),revision=args[2]??0;if(!state||state.revision!==revision)return [{affectedRows:0}];states.set(args[1],{revision:revision+1,payload:args[0]});return [{affectedRows:1}]}
+ throw Error('Unexpected SQL '+sql)
+};
+const pool={query:async()=>[[]],execute,getConnection:async()=>({execute,beginTransaction:async()=>{},commit:async()=>{},rollback:async()=>{},release(){}})};
+mock.module('mysql2/promise',{defaultExport:{createPool:()=>pool}});
+process.env.ADMIN_PASSWORD='legacy-test-password';process.env.DATABASE_URL='mysql://test:test@127.0.0.1/test';process.env.NODE_ENV='development';process.env.PORT='31001';process.env.APP_ORIGIN='http://127.0.0.1:31001';
 const realFetch=globalThis.fetch;
-globalThis.fetch=async (input,options)=>{if(String(input).startsWith('https://www.youtube.com/watch'))return new Response('var ytInitialPlayerResponse = '+JSON.stringify({playabilityStatus:{status:'OK'},videoDetails:{videoId:'abcdefghijk',title:'Test video',viewCount:'500'},microformat:{playerMicroformatRenderer:{publishDate:'2026-12-30T08:30:00Z'}}})+';');if(String(input).startsWith('https://www.youtube.com/oembed'))return Response.json({title:'Test video'});return realFetch(input,options)};
+globalThis.fetch=async(input,options)=>{if(String(input).startsWith('https://www.youtube.com/watch'))return new Response('var ytInitialPlayerResponse = '+JSON.stringify({playabilityStatus:{status:'OK'},videoDetails:{videoId:'abcdefghijk',title:'Test video',viewCount:'500'},microformat:{playerMicroformatRenderer:{publishDate:'2026-12-30T08:30:00Z'}}})+';');if(String(input).startsWith('https://www.youtube.com/oembed'))return Response.json({title:'Test video'});return realFetch(input,options)};
 try{
  await import('../server.js');
- const url='http://127.0.0.1:31001',auth='Basic '+Buffer.from('tester:test-only-example-password').toString('base64');
+ const url='http://127.0.0.1:31001';
  for(let n=0;n<20;n++){try{if((await realFetch(url+'/health')).ok)break}catch{}await new Promise(r=>setTimeout(r,50))}
- assert.equal((await realFetch(url+'/')).status,401);
- const app=await realFetch(url+'/',{headers:{Authorization:auth}});assert.equal(app.status,200);assert.ok((await app.text()).includes('Views since last refresh'));
+ assert.equal((await realFetch(url+'/health')).status,200);
+ assert.equal((await realFetch(url+'/api/state')).status,401);
+ const home=await realFetch(url+'/');assert.equal(home.status,200);assert.match(await home.text(),/Create account/);
+ const call=(path,method='GET',data,session,origin=url,account=session?.email)=>realFetch(url+path,{method,headers:{...(session?{Cookie:session.cookie}:{}),...(account?{'X-Ledger-Account':account}:{}),...(method!=='GET'?{'Content-Type':'application/json',Origin:origin}:{})},...(data!==undefined?{body:JSON.stringify(data)}:{})});
+ const password='test-user-password';
+ const create=async email=>{const r=await call('/api/auth/signup','POST',{email,password});assert.equal(r.status,200);const cookie=r.headers.get('set-cookie');assert.match(cookie,/HttpOnly/);assert.match(cookie,/SameSite=Lax/);return {email,cookie:cookie.split(';')[0]}};
+ const a=await create('first@example.com'),b=await create('second@example.com');
+ assert.notEqual(a.cookie,b.cookie);assert.notEqual(users.get(a.email).password_hash,users.get(b.email).password_hash);assert.ok(!users.get(a.email).password_hash.includes(password));
+ assert.equal((await call('/api/auth/signup','POST',{email:a.email,password})).status,409);
+ assert.equal((await call('/api/auth/login','POST',{email:a.email,password:'wrong-password-123'})).status,401);
  const data={channels:['Example'],records:[{id:'example-id',videoId:'abcdefghijk',channel:'Example',title:'Test video',date:'2026-12-30',time:'14:00',timeSource:'youtube',created:Date.now(),views:400}],lastRefresh:null,lastRun:null};
- const put=(revision,origin=url)=>realFetch(url+'/api/state',{method:'PUT',headers:{Authorization:auth,'Content-Type':'application/json',Origin:origin},body:JSON.stringify({revision,data})});
- assert.equal((await put(0,'https://unrelated.test')).status,403);
- assert.equal((await put(0)).status,200);
- assert.equal((await put(0)).status,409);
- const response=await realFetch(url+'/api/state',{headers:{Authorization:auth}});const saved=await response.json();assert.equal(saved.revision,1);assert.equal(saved.data.records[0].views,400);
- const view=await realFetch(url+'/api/views',{method:'POST',headers:{Authorization:auth,'Content-Type':'application/json',Origin:url},body:JSON.stringify({ids:['abcdefghijk'],mode:'views'})});
- assert.equal((await view.json()).items[0].views,500);
+ const put=(revision,session,origin=url,account=session.email)=>call('/api/state','PUT',{revision,data},session,origin,account);
+ assert.equal((await put(0,a,'https://unrelated.test')).status,403);
+ assert.equal((await put(0,a)).status,200);
+ assert.equal((await put(0,a)).status,409);
+ assert.equal((await put(0,b,url,a.email)).status,409);
+ assert.equal((await call('/api/state','GET',undefined,b,url,a.email)).status,409);
+ assert.equal((await (await call('/api/state','GET',undefined,b)).json()).data.records.length,0);
+ const saved=await (await call('/api/state','GET',undefined,a)).json();assert.equal(saved.revision,1);assert.equal(saved.data.records[0].views,400);
+ assert.equal((await call('/api/legacy/import','POST',{password:'incorrect'},b)).status,403);
+ assert.equal((await call('/api/legacy/import','POST',{password:'legacy-test-password'},b)).status,200);
+ assert.deepEqual((await (await call('/api/state','GET',undefined,b)).json()).data.channels,['Old channel']);
+ assert.equal((await call('/api/legacy/import','POST',{password:'legacy-test-password'},a)).status,409);
+ const view=await call('/api/views','POST',{ids:['abcdefghijk'],mode:'views'},a);assert.equal((await view.json()).items[0].views,500);
+ assert.equal((await call('/api/auth/logout','POST',{},a)).status,200);
+ assert.equal((await call('/api/state','GET',undefined,a)).status,401);
+ const login=await call('/api/auth/login','POST',{email:a.email,password});assert.equal(login.status,200);const renewed={email:a.email,cookie:login.headers.get('set-cookie').split(';')[0]};
+ assert.equal((await (await call('/api/state','GET',undefined,renewed)).json()).data.records[0].views,400);
  const js=await readFile('public/app.js','utf8'),fn=js.slice(js.indexOf('async function refreshAll()'),js.indexOf("for(const b of document.querySelectorAll('.refresh'))b.onclick=refreshAll;"));
  const context=vm.createContext({records:[{videoId:'a',views:100},{videoId:'b',views:null},{videoId:'c',views:200},{videoId:'d',views:10}],refreshing:false,lastRefresh:null,lastRun:null,setRefresh(){},toast(){},persist(){},render(){},request:async()=>[{id:'a',views:150},{id:'b',views:500},{id:'d',views:8}],withMetadata:r=>r,Date,Number,Map,Set,JSON});
  vm.runInContext(fn,context);await context.refreshAll();assert.equal(context.lastRun.delta,48);assert.equal(context.lastRun.compared,2);assert.equal(context.lastRun.baseline,1);assert.equal(context.lastRun.failed,1);assert.equal(context.records[2].views,200);
- console.log('PASS: password auth, database round-trip with mock, revision conflict, cross-origin rejection, public metadata mock, refresh delta and unavailable views.');
+ console.log('PASS: signup, password hashing, login, logout, session revocation, isolated state, cross-tab account change, legacy import, revision conflict, origin rejection, view metadata and refresh delta (mock DB).');
  process.exit(0);
 }catch(e){console.error(e);process.exit(1)}

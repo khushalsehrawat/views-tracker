@@ -1,10 +1,10 @@
 'use strict';
-const $=id=>document.getElementById(id),storeKey='uploadLedger.v1';
-function read(){try{return JSON.parse(localStorage.getItem(storeKey))||{}}catch{return {}}}
+const $=id=>document.getElementById(id);
 let records=[],channels=[],lastRefresh=null,lastRun=null,active=null,editing=null,refreshing=false,adding=false,toastTimer;
 const fold=s=>String(s).trim().toLowerCase();
 for(const r of records){if(!channels.some(c=>fold(c)===fold(r.channel)))channels.push(r.channel);if(!r.timeSource)r.timeSource='recorded'}
 channels=channels.filter((x,i,a)=>typeof x==='string'&&x.trim()&&a.findIndex(c=>fold(c)===fold(x))===i);
+let accountEmail=null;
 let revision=0,cloudReady=false,saving=false,pending=null,conflict=false;
 function snapshot(){return {records,channels,lastRefresh,lastRun}}
 function status(label,notice=''){let el=$('cloudStatus');el.textContent=label;let n=$('cloudNotice');n.textContent=notice;n.hidden=!notice}
@@ -13,7 +13,8 @@ async function flush(){
  saving=true;
  while(pending&&!conflict){
   const data=pending;pending=null;status('Saving to database…');
-  try{const res=await fetch('/api/state',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision,data}),cache:'no-store'});
+  try{const res=await fetch('/api/state',{method:'PUT',headers:{'Content-Type':'application/json','X-Ledger-Account':accountEmail},body:JSON.stringify({revision,data}),cache:'no-store'});
+   if(res.status===401){pending=JSON.parse(JSON.stringify(snapshot()));cloudReady=false;status('Session expired','Download a backup before reloading and signing in again.');break}
    if(res.status===409){conflict=true;pending=JSON.parse(JSON.stringify(snapshot()));status('Save conflict','Another device changed your records. Download a backup of this tab, reload, and import it if needed.');break}
    if(!res.ok)throw Error('Save failed');
    const json=await res.json();revision=json.revision;status('Saved to database');$('retrySave').hidden=true;
@@ -25,7 +26,7 @@ function persist(){if(!cloudReady)return false;pending=JSON.parse(JSON.stringify
 $('retrySave').onclick=()=>flush();
 window.addEventListener('beforeunload',event=>{if(saving||pending){event.preventDefault();event.returnValue=''}});
 async function loadCloud(){
- try{const res=await fetch('/api/state',{cache:'no-store'});if(!res.ok)throw Error();const obj=await res.json();revision=obj.revision;records=obj.data.records||[];channels=obj.data.channels||[];lastRefresh=obj.data.lastRefresh||null;lastRun=obj.data.lastRun||null;cloudReady=true;$('trackerMain').hidden=false;status('Saved to database');setRefresh();render();$('activityScroll').scrollLeft=$('activityScroll').scrollWidth}
+ try{const res=await fetch('/api/state',{cache:'no-store',headers:{'X-Ledger-Account':accountEmail}});if(!res.ok)throw Error();const obj=await res.json();revision=obj.revision;records=obj.data.records||[];channels=obj.data.channels||[];lastRefresh=obj.data.lastRefresh||null;lastRun=obj.data.lastRun||null;cloudReady=true;$('trackerMain').hidden=false;status('Saved to database');setRefresh();render();$('activityScroll').scrollLeft=$('activityScroll').scrollWidth}
  catch{status('Database unavailable','Could not load your database. Check Hostinger database settings and reload. No existing data was overwritten.')}
 }
 function importBackup(data){
@@ -142,7 +143,7 @@ td=make('td');td.append(make('div','num',Number.isFinite(r.views)?formatNum(r.vi
 td=make('td');let acts=make('div','actions');for(const [key,label,fn] of [['edit','Edit details',()=>editVideo(r)],['del','Delete video',()=>{if(confirm('Remove this video from your tracker?')){records=records.filter(x=>x.id!==r.id);persist();render()}}]]){let b=make('button','iconbtn');b.type='button';b.title=label;b.setAttribute('aria-label',label);b.innerHTML=icons[key];b.onclick=fn;acts.append(b)}td.append(acts);tr.append(td);rows.append(tr)}}
 $('homeButton').onclick=$('backButton').onclick=showHome;
 $('channelForm').onsubmit=e=>{e.preventDefault();const name=$('channelName').value.trim();if(!name)return;let existing=channels.find(c=>fold(c)===fold(name));if(existing){openChannel(existing);toast('Channel already exists.');return}channels.push(name);persist();$('channelName').value='';openChannel(name);toast('Channel added.')};
-async function request(ids,mode){const res=await fetch('/api/views',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids,mode}),cache:'no-store'});if(!res.ok)throw Error('Request unavailable');const data=await res.json();return data.items||[]}
+async function request(ids,mode){const res=await fetch('/api/views',{method:'POST',headers:{'Content-Type':'application/json','X-Ledger-Account':accountEmail},body:JSON.stringify({ids,mode}),cache:'no-store'});if(!res.ok)throw Error('Request unavailable');const data=await res.json();return data.items||[]}
 function withMetadata(record,item){let r={...record};if(item.title&&!r.title)r.title=item.title;if(item.publishedAt&&['logged','youtube-date'].includes(r.timeSource)){const val=item.publishedAt;if(/^\d{4}-\d{2}-\d{2}$/.test(val)){r.date=val;r.time='';r.timeSource='youtube-date'}else{const d=new Date(val);if(!Number.isNaN(d.valueOf())){r.date=dateKey(d);r.time=timeKey(d);r.timeSource='youtube'}}}return r}
 $('videoForm').onsubmit=async e=>{e.preventDefault();if(adding||!active)return;const channel=active,videoId=idFromUrl($('videoUrl').value.trim());let err=$('videoError');err.hidden=true;if(!videoId){err.textContent='Enter a valid YouTube video or Shorts link.';err.hidden=false;return}if(records.some(r=>r.videoId===videoId)){err.textContent='This video is already in your tracker.';err.hidden=false;return}adding=true;const btn=$('addVideoBtn');btn.disabled=true;btn.textContent='Fetching details…';const now=new Date();let record={id:crypto.randomUUID(),channel,videoId,title:'',date:dateKey(now),time:timeKey(now),timeSource:'logged',created:now.valueOf(),views:null,updated:null,delta:null,unavailable:false};try{const [item]=await request([videoId],'metadata');if(item)record=withMetadata(record,item)}catch{}finally{records.push(record);persist();if(active===channel)$('videoUrl').value='';adding=false;btn.disabled=false;btn.textContent='Add video';render();toast(record.title?'Video added'+(record.timeSource==='logged'?' · using logged time.':'.'):'Video saved · title unavailable; edit if needed.',!record.title)}};
 function editVideo(r){editing=r.id;$('editTitle').value=r.title||'';$('editDate').value=r.timeSource==='logged'?'':r.date||'';$('editTime').value=r.timeSource==='logged'?'':r.time||'';$('editDialog').showModal()}
@@ -152,4 +153,51 @@ for(let id of ['search','dateFilter','customDate'])$(id).addEventListener(id==='
 async function refreshAll(){if(refreshing)return;if(!records.length){toast('Add a video first.');return}refreshing=true;setRefresh('Refreshing…');let done=0,missing=0,compared=0,baseline=0,netDelta=0;const ids=[...new Set(records.map(r=>r.videoId))];try{for(let i=0;i<ids.length;i+=5){const batch=ids.slice(i,i+5);let items=[];try{items=await request(batch,'views')}catch{}let map=new Map(items.map(x=>[x.id,x])),updated=new Date().toISOString(),success=false;records=records.map(r=>{if(!batch.includes(r.videoId))return r;let item=map.get(r.videoId)||{},next=withMetadata(r,item);if(!Number.isSafeInteger(item.views)||item.views<0){missing++;return {...next,unavailable:true}}done++;success=true;const delta=Number.isFinite(r.views)?item.views-r.views:null;if(delta===null)baseline++;else{compared++;netDelta+=delta}return {...next,views:item.views,delta,updated,unavailable:false}});if(success)lastRefresh=updated;persist();render();setRefresh('Refreshing '+Math.min(i+batch.length,ids.length)+'/'+ids.length)}lastRun={at:new Date().toISOString(),delta:netDelta,compared,baseline,refreshed:done,failed:missing};persist();toast('Updated '+done+' video'+(done===1?'':'s')+(missing?' · '+missing+' unavailable. Saved counts retained.':'.'),!!missing)}finally{refreshing=false;setRefresh();render()}}
 for(const b of document.querySelectorAll('.refresh'))b.onclick=refreshAll;
 $('exportBtn').onclick=()=>{let list=channelRecords(active);if(!list.length)return toast('No videos to export.');const esc=x=>{let v=String(x??'');if(/^[=+@-]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'};const data=[['Channel','Title','URL','Date','Time','Time source','Views','Last view update'],...list.map(r=>[r.channel,r.title,'https://www.youtube.com/watch?v='+r.videoId,r.date,r.time,r.timeSource,r.views,r.updated])];let blob=new Blob(['\uFEFF'+data.map(r=>r.map(esc).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=active.replace(/[^a-z0-9_-]/gi,'-')+'-uploads.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);toast('CSV exported.')};
-loadCloud();
+let signupMode=false,authBusy=false;
+function authMode(signup){
+ signupMode=signup;$('loginTab').setAttribute('aria-pressed',String(!signup));$('signupTab').setAttribute('aria-pressed',String(signup));
+ $('authTitle').textContent=signup?'Create your workspace.':'Welcome back.';
+ $('authDesc').textContent=signup?'Create an account with your email. Choose a password of at least 12 characters.':'Sign in to your personal creator workspace.';
+ $('confirmField').hidden=!signup;$('confirmPassword').required=signup;$('password').autocomplete=signup?'new-password':'current-password';
+ $('authSubmit').textContent=signup?'Create account →':'Sign in →';$('authError').hidden=true;
+}
+$('loginTab').onclick=()=>{if(!authBusy)authMode(false)};
+$('signupTab').onclick=()=>{if(!authBusy)authMode(true)};
+function authError(msg){$('authError').textContent=msg;$('authError').hidden=false}
+async function authRequest(path,data){
+ const res=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json',...(accountEmail?{'X-Ledger-Account':accountEmail}:{})},body:JSON.stringify(data),cache:'no-store'});
+ const result=await res.json().catch(()=>({}));
+ if(!res.ok)throw Error(result.error||'Request failed. Try again.');
+ return result;
+}
+$('authForm').onsubmit=async e=>{
+ e.preventDefault();if(authBusy)return;const email=$('email').value.trim(),password=$('password').value;
+ if(signupMode&&password!==$('confirmPassword').value)return authError('Passwords do not match.');
+ authBusy=true;$('authSubmit').disabled=true;$('authSubmit').textContent=signupMode?'Creating account…':'Signing in…';$('authError').hidden=true;
+ try{await authRequest('/api/auth/'+(signupMode?'signup':'login'),{email,password});$('password').value='';$('confirmPassword').value='';location.reload()}
+ catch(e){authError(e.message);$('authSubmit').textContent=signupMode?'Create account →':'Sign in →'}
+ finally{authBusy=false;$('authSubmit').disabled=false}
+};
+async function begin(){
+ try{const res=await fetch('/api/auth/me',{cache:'no-store'});
+ if(res.status===401){$('authView').hidden=false;status('');authMode(false);return}
+ if(!res.ok)throw Error('Database unavailable');
+ const me=await res.json();accountEmail=me.email;$('accountEmail').textContent=me.email;$('accountEmail').hidden=false;$('logout').hidden=false;$('legacyImport').hidden=!me.legacyImportAvailable;await loadCloud()
+ }catch(e){$('authView').hidden=false;status('Database unavailable');authError('Cannot connect to your workspace. Try again later.')}
+}
+$('logout').onclick=async()=>{
+ if(saving||pending||refreshing||adding)return toast('Finish your refresh or save before signing out.',true);
+ $('logout').disabled=true;try{await authRequest('/api/auth/logout',{});location.reload()}catch(e){toast(e.message,true);$('logout').disabled=false}
+};
+$('legacyImport').onclick=()=>{
+ if(records.length||channels.length||saving||pending)return toast('This workspace already contains data. Import a backup instead.',true);
+ $('legacyPassword').value='';$('legacyError').hidden=true;$('legacyDialog').showModal();
+};
+$('cancelLegacy').onclick=()=>{$('legacyPassword').value='';$('legacyDialog').close()};
+$('legacyForm').onsubmit=async e=>{
+ e.preventDefault();const btn=$('legacySubmit');btn.disabled=true;$('legacyError').hidden=true;
+ try{await authRequest('/api/legacy/import',{password:$('legacyPassword').value});$('legacyPassword').value='';$('legacyDialog').close();await loadCloud();toast('Previous records copied to your account.')}
+ catch(e){$('legacyError').textContent=e.message;$('legacyError').hidden=false}
+ finally{btn.disabled=false}
+};
+begin();
