@@ -70,9 +70,18 @@ const validPassword=v=>typeof v==='string'&&v.length>=8&&v.length<=128;
 function sessionToken(req){const match=(req.get('cookie')||'').match(/(?:^|;\s*)ledger_session=([a-f0-9]{64})(?:;|$)/);return match?.[1]||null}
 async function issueSession(req,res,user){
  const token=randomBytes(32).toString('hex');
- const old=sessionToken(req);if(old)await pool.execute('DELETE FROM ledger_sessions WHERE token_hash=?',[tokenHash(old)]);
- await pool.execute('DELETE FROM ledger_sessions WHERE expires_at <= UTC_TIMESTAMP()');
- await pool.execute('INSERT INTO ledger_sessions (token_hash,user_id,expires_at) VALUES (?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 30 DAY))',[tokenHash(token),user.id]);
+ const connection=await pool.getConnection();
+ try{
+  await connection.beginTransaction();
+  const [rows]=await connection.execute('SELECT password_hash FROM ledger_users WHERE id=? FOR UPDATE',[user.id]);
+  if(!rows.length||rows[0].password_hash!==user.password_hash){
+   await connection.rollback();return res.status(401).json({error:'Password changed. Sign in again.'});
+  }
+  const old=sessionToken(req);if(old)await connection.execute('DELETE FROM ledger_sessions WHERE token_hash=?',[tokenHash(old)]);
+  await connection.execute('DELETE FROM ledger_sessions WHERE expires_at <= UTC_TIMESTAMP()');
+  await connection.execute('INSERT INTO ledger_sessions (token_hash,user_id,expires_at) VALUES (?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 30 DAY))',[tokenHash(token),user.id]);
+  await connection.commit();
+ }catch(e){await connection.rollback().catch(()=>{});throw e}finally{connection.release()}
  res.cookie(COOKIE,token,{...cookieOpts,maxAge:SESSION_DAYS*86400000});
  res.json({email:user.email});
 }
@@ -90,7 +99,7 @@ app.post('/api/auth/signup',rateLimit,async(req,res)=>{
  try{await init();const hash=await hashPassword(pass);connection=await pool.getConnection();await connection.beginTransaction();
  const [user]=await connection.execute('INSERT INTO ledger_users (email,password_hash) VALUES (?,?)',[email,hash]);
  await connection.execute('INSERT INTO ledger_user_state (user_id,revision,payload) VALUES (?,0,?)',[user.insertId,JSON.stringify(emptyState())]);await connection.commit();connection.release();connection=null;
- await issueSession(req,res,{id:user.insertId,email});
+ await issueSession(req,res,{id:user.insertId,email,password_hash:hash});
  }catch(e){if(connection)await connection.rollback().catch(()=>{});if(e.code==='ER_DUP_ENTRY')return res.status(409).json({error:'Unable to create this account. Try signing in.'});console.error('Signup failed:',e.code||e.name);res.status(503).json({error:'Unable to create account. Try again later.'})}finally{connection?.release()}
 });
 app.post('/api/auth/login',rateLimit,async(req,res)=>{
@@ -118,7 +127,7 @@ function adminRateLimit(req,res,next){
  if(adminAttempts.size>=5000)for(const [k,v] of adminAttempts)if(v.until<=now)adminAttempts.delete(k);
  let entry=adminAttempts.get(key);
  if(!entry||entry.until<=now){if(adminAttempts.size>=5000&&!adminAttempts.has(key))return res.status(429).json({error:'Try again later.'});entry={count:0,until:now+15*60000};adminAttempts.set(key,entry)}
- if(++entry.count>8)return res.status(429).json({error:'Too many admin login attempts. Try again in 15 minutes.'});
+ if(++entry.count>8)return res.status(429).json({error:'Too many administrator authentication attempts. Try again in 15 minutes.'});
  next();
 }
 app.post('/api/admin/login',adminRateLimit,async(req,res)=>{
@@ -186,10 +195,30 @@ app.get('/api/admin/users/:id',async(req,res)=>{
   res.json({user,data:data?{...data,tasks:undefined}:null,revision:rows[0].revision??null});
  }catch(e){console.error('Admin user details failed:',e.code||e.name);res.status(503).json({error:'Could not load user details.'})}
 });
-// The only administrator write operation is explicitly deleting one tracked channel.
+// Administrator channel deletion is scoped to one selected account.
 app.delete('/api/admin/users/:id/channels',async(req,res)=>{
  if(!/^[1-9]\d{0,19}$/.test(req.params.id))return res.status(400).json({error:'Invalid user ID.'});
  await deleteTrackedChannel(req,res,req.params.id,true);
+});
+// Password resets require a valid admin session and fresh administrator re-authentication.
+app.post('/api/admin/users/:id/password',adminRateLimit,async(req,res)=>{
+ const id=req.params.id,{newPassword,confirmPassword,administratorPassword}=req.body||{};
+ if(!/^[1-9]\d{0,19}$/.test(id))return res.status(400).json({error:'Invalid user ID.'});
+ if(!validPassword(newPassword)||newPassword!==confirmPassword)return res.status(400).json({error:'Enter matching passwords of 8–128 characters.'});
+ if(typeof administratorPassword!=='string'||administratorPassword.length>256||!timingSafeEqual(digest(administratorPassword),digest(adminPassword)))return res.status(403).json({error:'Incorrect administrator password.'});
+ if(timingSafeEqual(digest(newPassword),digest(adminPassword)))return res.status(400).json({error:'Choose a password different from the administrator password.'});
+ let connection;
+ try{
+  const hash=await hashPassword(newPassword);
+  connection=await pool.getConnection();await connection.beginTransaction();
+  const [result]=await connection.execute('UPDATE ledger_users SET password_hash=? WHERE id=?',[hash,id]);
+  if(!result.affectedRows){await connection.rollback();return res.status(404).json({error:'User not found.'})}
+  await connection.execute('DELETE FROM ledger_sessions WHERE user_id=?',[id]);
+  await connection.commit();
+  console.info('Administrator password reset for user ID',id);
+  res.json({ok:true});
+ }catch(e){if(connection)await connection.rollback().catch(()=>{});console.error('Admin password reset failed:',e.code||e.name);res.status(503).json({error:'Could not reset password. Try again later.'})}
+ finally{connection?.release()}
 });
 app.use('/api/admin',(req,res)=>res.status(404).json({error:'Admin endpoint not found.'}));
 app.get('/admin',(req,res)=>res.sendFile(resolve(root,'public','admin.html')));

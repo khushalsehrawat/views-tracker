@@ -34,3 +34,6 @@ Adding a video retrieves its current available public view count together with t
 
 ## Local development
 Node 22+, MySQL, `npm install`, `node --env-file=.env server.js`. Set `NODE_ENV=development` and `APP_ORIGIN=http://localhost:3000` for local testing. Never commit credentials. Use `npm run check` and, with Node 24, `node --experimental-test-module-mocks tests/integration.mjs` to test simulated DB and YouTube behavior.
+
+### Administrator password reset
+Open a user account in /admin and choose **Reset password**. Enter the new password twice (8–128 characters) and re-enter the separate administrator password. Existing user sessions are revoked atomically, and saved account records are preserved. Existing passwords are never displayed or recoverable; the new password is stored only as a salted hash. No additional environment variables are needed.

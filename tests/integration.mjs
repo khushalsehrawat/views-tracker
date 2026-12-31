@@ -8,6 +8,9 @@ const execute=async(sql,args=[])=>{
  if(sql.startsWith('INSERT INTO ledger_users')){if(users.has(args[0]))throw Object.assign(Error('duplicate'),{code:'ER_DUP_ENTRY'});const id=users.size+1;users.set(args[0],{id,email:args[0],password_hash:args[1],created_at:new Date().toISOString()});return [{insertId:id}]}
  if(sql.startsWith('INSERT INTO ledger_user_state')){states.set(args[0],{revision:0,payload:args[1]});return [{affectedRows:1}]}
  if(sql.startsWith('SELECT id,email,password_hash'))return [[users.get(args[0])].filter(Boolean)];
+ if(sql.startsWith('SELECT password_hash FROM ledger_users'))return [[...users.values()].filter(u=>String(u.id)===String(args[0])).map(u=>({password_hash:u.password_hash}))];
+ if(sql.startsWith('UPDATE ledger_users SET password_hash')){const user=[...users.values()].find(u=>String(u.id)===String(args[1]));if(!user)return [{affectedRows:0}];user.password_hash=args[0];return [{affectedRows:1}]}
+ if(sql.startsWith('DELETE FROM ledger_sessions WHERE user_id')){let n=0;for(const [key,id] of sessions)if(String(id)===String(args[0])){sessions.delete(key);n++}return [{affectedRows:n}]}
  if(sql.startsWith('INSERT INTO ledger_admin_sessions')){adminSessions.add(args[0]);return [{affectedRows:1}]}
  if(sql.startsWith('DELETE FROM ledger_admin_sessions WHERE token_hash')){adminSessions.delete(args[0]);return [{affectedRows:1}]}
  if(sql.startsWith('DELETE FROM ledger_admin_sessions WHERE expires_at'))return [{affectedRows:0}];
@@ -112,6 +115,22 @@ try{
  assert.equal((await call('/api/state','PUT',{revision:aState.revision+1,data:taggedKeep},renewed)).status,409);
  const retained=(await (await call('/api/state','GET',undefined,renewed)).json()).data;assert.deepEqual(retained.channels,['Keep me']);assert.deepEqual(retained.tasks,tagged.tasks);
  assert.equal((await call('/api/admin/users/1/channels','DELETE',{channel:'Example',revision:removal.revision},admin)).status,404);
+ const resetPath='/api/admin/users/1/password',newPassword='NewTest5678',resetBody={newPassword,confirmPassword:newPassword,administratorPassword:'admin-test-only-password'};
+ assert.equal((await call(resetPath,'POST',resetBody)).status,401);
+ assert.equal((await call(resetPath,'POST',resetBody,renewed)).status,401);
+ assert.equal((await call(resetPath,'POST',resetBody,admin,'https://unrelated.test')).status,403);
+ assert.equal((await call(resetPath,'POST',{...resetBody,administratorPassword:'incorrect'},admin)).status,403);
+ assert.equal((await call(resetPath,'POST',{...resetBody,newPassword:'short',confirmPassword:'short'},admin)).status,400);
+ assert.equal((await call(resetPath,'POST',{...resetBody,confirmPassword:'different'},admin)).status,400);
+ const beforeHash=users.get(a.email).password_hash;
+ const reset=await call(resetPath,'POST',resetBody,admin);assert.equal(reset.status,200);assert.deepEqual(await reset.json(),{ok:true});
+ assert.notEqual(users.get(a.email).password_hash,beforeHash);assert.ok(!users.get(a.email).password_hash.includes(newPassword));
+ assert.equal((await call('/api/state','GET',undefined,renewed)).status,401);
+ assert.equal((await call('/api/state','GET',undefined,b)).status,200);
+ assert.equal((await call('/api/auth/login','POST',{email:a.email,password})).status,401);
+ const newLogin=await call('/api/auth/login','POST',{email:a.email,password:newPassword});assert.equal(newLogin.status,200);
+ const resetSession={email:a.email,cookie:newLogin.headers.get('set-cookie').split(';')[0]};
+ assert.deepEqual((await (await call('/api/state','GET',undefined,resetSession)).json()).data,retained);
  assert.equal((await call('/api/admin/logout','POST',{},admin)).status,200);
  assert.equal((await call('/api/admin/overview','GET',undefined,admin)).status,401);
  const js=await readFile('public/app.js','utf8');
@@ -139,6 +158,6 @@ try{
  const fn=js.slice(js.indexOf('async function refreshAll()'),js.indexOf("for(const b of document.querySelectorAll('.refresh'))b.onclick=refreshFromWorkspace;"));
  const context=vm.createContext({records:[{videoId:'a',views:100,tags:['Campaign A']},{videoId:'b',views:null},{videoId:'c',views:200},{videoId:'d',views:10}],refreshing:false,lastRefresh:null,lastRun:null,setRefresh(){},toast(){},persist(){},render(){},request:async()=>[{id:'a',views:150},{id:'b',views:500},{id:'d',views:8}],withMetadata:r=>r,Date,Number,Map,Set,JSON});
  vm.runInContext(fn,context);await context.refreshAll();assert.equal(context.lastRun.delta,48);assert.equal(context.lastRun.compared,2);assert.equal(context.lastRun.baseline,1);assert.equal(context.lastRun.failed,1);assert.equal(context.records[2].views,200);assert.deepEqual(context.records[0].tags,['Campaign A']);
- console.log('PASS: private tasks, safe user links, task retention and account isolation, initial view retrieval and baseline, user/admin channel deletion, stale write rejection, channel isolation, admin login, user access denial, admin session revocation, overview totals, admin filter, password isolation, custom tags, input validation, tag persistence, account isolation, signup, password hashing, login, logout, session revocation, isolated state, cross-tab account change, legacy import, revision conflict, origin rejection, view metadata and refresh delta (mock DB).');
+ console.log('PASS: admin password reset, re-authentication, session invalidation, account state preservation, private tasks, safe user links, task retention and account isolation, initial view retrieval and baseline, user/admin channel deletion, stale write rejection, channel isolation, admin login, user access denial, admin session revocation, overview totals, admin filter, password isolation, custom tags, input validation, tag persistence, account isolation, signup, password hashing, login, logout, session revocation, isolated state, cross-tab account change, legacy import, revision conflict, origin rejection, view metadata and refresh delta (mock DB).');
  process.exit(0);
 }catch(e){console.error(e);process.exit(1)}

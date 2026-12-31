@@ -14,3 +14,8 @@ dialog form{display:grid;gap:14px}
 dialog p{font-size:13px;color:var(--muted);line-height:1.55}
 .dialog-actions{display:flex;gap:8px;justify-content:flex-end}
 @media(max-width:550px){.floating-refresh{right:14px;bottom:16px;min-height:44px;font-size:12px;padding:9px 12px}}
+
+#resetPasswordForm label{display:grid;gap:6px;font-size:13px;font-weight:650}
+#resetPasswordAccount{overflow-wrap:anywhere}
+#resetPasswordForm input{font-weight:400}
+@media(max-width:420px){.detail-heading{flex-direction:column}#resetUserPassword{width:100%}}

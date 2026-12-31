@@ -103,6 +103,33 @@ $('adminDeleteForm').onsubmit=async event=>{
  }
 };
 
+let resetTarget=null,resetting=false;
+const resetDialog=$('resetPasswordDialog');
+function clearResetFields(){$('resetPasswordForm').reset();$('resetPasswordError').hidden=true;$('resetPasswordError').textContent=''}
+$('resetUserPassword').onclick=()=>{
+ if(busy||!selectedUser||!detail?.user)return;
+ resetTarget={id:selectedUser,email:detail.user.email};clearResetFields();
+ $('resetPasswordAccount').textContent=resetTarget.email;resetDialog.showModal();
+};
+$('cancelPasswordReset').onclick=()=>{if(!resetting)resetDialog.close()};
+resetDialog.addEventListener('cancel',event=>{if(resetting)event.preventDefault()});
+resetDialog.addEventListener('close',()=>{clearResetFields();resetTarget=null});
+$('resetPasswordForm').onsubmit=async event=>{
+ event.preventDefault();if(resetting||busy||!resetTarget)return;
+ const newPassword=$('newUserPassword').value,confirmPassword=$('confirmUserPassword').value,administratorPassword=$('resetAdminPassword').value;
+ const error=$('resetPasswordError');
+ if(newPassword!==confirmPassword){error.textContent='The passwords do not match.';error.hidden=false;return}
+ resetting=true;setBusy(true);error.hidden=true;
+ $('confirmPasswordReset').disabled=true;$('cancelPasswordReset').disabled=true;
+ const target=resetTarget;
+ try{
+  await api('/users/'+encodeURIComponent(target.id)+'/password','POST',{newPassword,confirmPassword,administratorPassword});
+  clearResetFields();resetDialog.close();toast('Password changed for '+target.email+'. Existing sessions have been signed out.');
+ }catch(e){
+  $('resetAdminPassword').value='';error.textContent=e.message;error.hidden=false;
+  if(e.status===401){resetDialog.close();showLogin(e.message)}
+ }finally{resetting=false;setBusy(false);$('confirmPasswordReset').disabled=false;$('cancelPasswordReset').disabled=false}
+};
 $('searchForm').onsubmit=e=>{e.preventDefault();if(busy)return;search=$('search').value.trim();page=1;loadList()};
 $('prevPage').onclick=()=>{if(!busy&&page>1){page--;loadList()}};
 $('nextPage').onclick=()=>{if(!busy){page++;loadList()}};
