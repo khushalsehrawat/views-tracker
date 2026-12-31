@@ -1,6 +1,6 @@
 import express from 'express';
 import mysql from 'mysql2/promise';
-import { createHash, timingSafeEqual, randomBytes, scrypt as scryptCallback } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual, randomBytes, scrypt as scryptCallback } from 'node:crypto';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { resolve, dirname } from 'node:path';
@@ -9,6 +9,8 @@ import youtube from './youtube.js';
 const app=express(),root=dirname(fileURLToPath(import.meta.url));
 const password=process.env.ADMIN_PASSWORD;
 const databaseUrl=process.env.DATABASE_URL;
+const adminEmail=(process.env.ADMIN_PANEL_EMAIL||'').trim().toLowerCase(),adminPassword=process.env.ADMIN_PANEL_PASSWORD||'';
+const adminConfigured=()=>validEmail(adminEmail)&&adminPassword.length>=12&&adminPassword.length<=256;
 const legacyConfigured=typeof password==='string'&&password.length>=12;
 const emptyState=()=>({records:[],channels:[],channelTags:[],lastRefresh:null,lastRun:null});
 const dbConfigured=!!(databaseUrl||(process.env.DB_NAME&&process.env.DB_USER&&process.env.DB_PASSWORD!==undefined));
@@ -20,6 +22,7 @@ async function init(){
   await pool.query('CREATE TABLE IF NOT EXISTS upload_ledger_state (id TINYINT UNSIGNED NOT NULL PRIMARY KEY, revision INT UNSIGNED NOT NULL DEFAULT 0, payload LONGTEXT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
   await pool.query('CREATE TABLE IF NOT EXISTS ledger_users (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, email VARCHAR(254) CHARACTER SET ascii COLLATE ascii_general_ci NOT NULL UNIQUE, password_hash VARCHAR(160) NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
   await pool.query('CREATE TABLE IF NOT EXISTS ledger_user_state (user_id BIGINT UNSIGNED NOT NULL PRIMARY KEY, revision INT UNSIGNED NOT NULL DEFAULT 0, payload LONGTEXT NOT NULL, FOREIGN KEY (user_id) REFERENCES ledger_users(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+  await pool.query('CREATE TABLE IF NOT EXISTS ledger_admin_sessions (token_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY, expires_at DATETIME NOT NULL, INDEX (expires_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
   await pool.query('CREATE TABLE IF NOT EXISTS ledger_sessions (token_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, expires_at DATETIME NOT NULL, INDEX (expires_at), FOREIGN KEY (user_id) REFERENCES ledger_users(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
  })().catch(e=>{dbInit=null;throw e});
  return dbInit;
@@ -103,6 +106,89 @@ app.post('/api/auth/logout',async(req,res)=>{
  try{const token=sessionToken(req);if(token){await init();await pool.execute('DELETE FROM ledger_sessions WHERE token_hash=?',[tokenHash(token)])}res.clearCookie(COOKIE,cookieOpts);res.json({ok:true})}
  catch(e){res.status(503).json({error:'Unable to sign out. Try again.'})}
 });
+// Administrator authentication is independent of user accounts. An unverified email
+// registered through the public signup cannot acquire administrator privileges.
+const ADMIN_COOKIE='ledger_admin_session';
+const adminCookieOpts={...cookieOpts,sameSite:'strict',path:'/api/admin'};
+const adminToken=req=>(req.get('cookie')||'').match(/(?:^|;\s*)ledger_admin_session=([a-f0-9]{64})(?:;|$)/)?.[1]||null;
+const adminTokenHash=token=>createHmac('sha256',adminPassword).update(adminEmail+':'+token).digest('hex');
+const adminAttempts=new Map();
+function adminRateLimit(req,res,next){
+ const key=req.ip||'unknown',now=Date.now();
+ if(adminAttempts.size>=5000)for(const [k,v] of adminAttempts)if(v.until<=now)adminAttempts.delete(k);
+ let entry=adminAttempts.get(key);
+ if(!entry||entry.until<=now){if(adminAttempts.size>=5000&&!adminAttempts.has(key))return res.status(429).json({error:'Try again later.'});entry={count:0,until:now+15*60000};adminAttempts.set(key,entry)}
+ if(++entry.count>8)return res.status(429).json({error:'Too many admin login attempts. Try again in 15 minutes.'});
+ next();
+}
+app.post('/api/admin/login',adminRateLimit,async(req,res)=>{
+ if(!adminConfigured())return res.status(503).json({error:'Admin access is not configured. Set ADMIN_PANEL_EMAIL and ADMIN_PANEL_PASSWORD in Hostinger.'});
+ const email=normalizeEmail(req.body?.email),pass=req.body?.password;
+ if(typeof pass!=='string'||pass.length>256)return res.status(401).json({error:'Invalid administrator credentials.'});
+ const valid=timingSafeEqual(digest(email),digest(adminEmail))&&timingSafeEqual(digest(pass),digest(adminPassword));
+ if(!valid)return res.status(401).json({error:'Invalid administrator credentials.'});
+ try{
+  await init();const previous=adminToken(req);
+  if(previous)await pool.execute('DELETE FROM ledger_admin_sessions WHERE token_hash=?',[adminTokenHash(previous)]);
+  await pool.execute('DELETE FROM ledger_admin_sessions WHERE expires_at<=UTC_TIMESTAMP()');
+  const token=randomBytes(32).toString('hex');
+  await pool.execute('INSERT INTO ledger_admin_sessions (token_hash,expires_at) VALUES (?,DATE_ADD(UTC_TIMESTAMP(), INTERVAL 8 HOUR))',[adminTokenHash(token)]);
+  res.cookie(ADMIN_COOKIE,token,{...adminCookieOpts,maxAge:8*3600000});res.json({email:adminEmail});
+ }catch(e){console.error('Admin login failed:',e.code||e.name);res.status(503).json({error:'Database unavailable'})}
+});
+async function requireAdmin(req,res,next){
+ if(!adminConfigured())return res.status(503).json({error:'Admin access is not configured.'});
+ const token=adminToken(req);if(!token)return res.status(401).json({error:'Administrator sign in required.'});
+ try{await init();const [sessions]=await pool.execute('SELECT token_hash FROM ledger_admin_sessions WHERE token_hash=? AND expires_at>UTC_TIMESTAMP()',[adminTokenHash(token)]);
+  if(!sessions.length){res.clearCookie(ADMIN_COOKIE,adminCookieOpts);return res.status(401).json({error:'Admin session expired. Sign in again.'})}
+  next();
+ }catch(e){console.error('Admin session lookup failed:',e.code||e.name);res.status(503).json({error:'Database unavailable'})}
+}
+app.use('/api/admin',requireAdmin);
+app.get('/api/admin/me',(req,res)=>res.json({email:adminEmail}));
+app.post('/api/admin/logout',async(req,res)=>{
+ try{await pool.execute('DELETE FROM ledger_admin_sessions WHERE token_hash=?',[adminTokenHash(adminToken(req))]);res.clearCookie(ADMIN_COOKIE,adminCookieOpts);res.json({ok:true})}
+ catch(e){res.status(503).json({error:'Could not sign out. Try again.'})}
+});
+function adminState(payload){try{return payload?cleanState(JSON.parse(payload)):null}catch{return null}}
+function summarizeUser(row,data){
+ const records=data?.records||[],known=records.filter(r=>Number.isSafeInteger(r.views)&&r.views>=0);
+ return {id:String(row.id),email:row.email,createdAt:row.created_at?new Date(row.created_at).toISOString():null,channels:data?.channels.length||0,videos:records.length,knownVideos:known.length,views:known.reduce((sum,r)=>sum+r.views,0),lastRefresh:data?.lastRefresh||null,lastRun:data?.lastRun||null,dataUnavailable:!data};
+}
+app.get('/api/admin/overview',async(req,res)=>{
+ const search=typeof req.query.search==='string'?req.query.search.trim().toLowerCase().slice(0,100):'';
+ const page=Math.max(1,Math.min(100000,Number.parseInt(req.query.page,10)||1)),pageSize=25,offset=(page-1)*pageSize;
+ const totals={users:0,channels:0,videos:0,knownVideos:0,views:0,unavailableUsers:0},users=[];let matched=0,cursor=null;
+ try{
+  // Scan bounded batches rather than loading every account payload into memory.
+  while(true){
+   const [rows]=await pool.execute('SELECT u.id,u.email,u.created_at,s.payload FROM ledger_users u LEFT JOIN ledger_user_state s ON s.user_id=u.id '+(cursor===null?'':'WHERE u.id<? ')+'ORDER BY u.id DESC LIMIT 25',cursor===null?[]:[cursor]);
+   if(!rows.length)break;
+   for(const row of rows){
+    const data=adminState(row.payload),summary=summarizeUser(row,data);totals.users++;
+    for(const key of ['channels','videos','knownVideos','views'])totals[key]+=summary[key];
+    if(summary.dataUnavailable)totals.unavailableUsers++;
+    if(!search||row.email.toLowerCase().includes(search)||data?.channels.some(c=>c.toLowerCase().includes(search))){
+     if(matched>=offset&&users.length<pageSize)users.push(summary);matched++;
+    }
+   }
+   cursor=rows.at(-1).id;if(rows.length<25)break;
+  }
+  res.json({totals,users,matched,page,pageSize,asOf:new Date().toISOString()});
+ }catch(e){console.error('Admin overview failed:',e.code||e.name);res.status(503).json({error:'Could not load administrator overview.'})}
+});
+app.get('/api/admin/users/:id',async(req,res)=>{
+ if(!/^[1-9]\d{0,19}$/.test(req.params.id))return res.status(400).json({error:'Invalid user ID.'});
+ try{
+  const [rows]=await pool.execute('SELECT u.id,u.email,u.created_at,s.payload FROM ledger_users u LEFT JOIN ledger_user_state s ON s.user_id=u.id WHERE u.id=?',[req.params.id]);
+  if(!rows.length)return res.status(404).json({error:'User not found.'});
+  const data=adminState(rows[0].payload),user=summarizeUser(rows[0],data);
+  res.json({user,data});
+ }catch(e){console.error('Admin user details failed:',e.code||e.name);res.status(503).json({error:'Could not load user details.'})}
+});
+// No admin endpoints can modify or delete user records.
+app.use('/api/admin',(req,res)=>res.status(404).json({error:'Admin endpoint not found.'}));
+app.get('/admin',(req,res)=>res.sendFile(resolve(root,'public','admin.html')));
 app.use('/api',requireUser,(req,res,next)=>{
  if(req.get('x-ledger-account')!==req.user.email)return res.status(409).json({error:'Account changed in another tab. Reload before continuing.'});
  next();

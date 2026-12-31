@@ -2,12 +2,21 @@ import {mock} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
-const users=new Map(),states=new Map(),sessions=new Map();
+const users=new Map(),states=new Map(),sessions=new Map(),adminSessions=new Set();
 const legacy={channels:['Old channel'],records:[],lastRefresh:null,lastRun:null};
 const execute=async(sql,args=[])=>{
- if(sql.startsWith('INSERT INTO ledger_users')){if(users.has(args[0]))throw Object.assign(Error('duplicate'),{code:'ER_DUP_ENTRY'});const id=users.size+1;users.set(args[0],{id,email:args[0],password_hash:args[1]});return [{insertId:id}]}
+ if(sql.startsWith('INSERT INTO ledger_users')){if(users.has(args[0]))throw Object.assign(Error('duplicate'),{code:'ER_DUP_ENTRY'});const id=users.size+1;users.set(args[0],{id,email:args[0],password_hash:args[1],created_at:new Date().toISOString()});return [{insertId:id}]}
  if(sql.startsWith('INSERT INTO ledger_user_state')){states.set(args[0],{revision:0,payload:args[1]});return [{affectedRows:1}]}
  if(sql.startsWith('SELECT id,email,password_hash'))return [[users.get(args[0])].filter(Boolean)];
+ if(sql.startsWith('INSERT INTO ledger_admin_sessions')){adminSessions.add(args[0]);return [{affectedRows:1}]}
+ if(sql.startsWith('DELETE FROM ledger_admin_sessions WHERE token_hash')){adminSessions.delete(args[0]);return [{affectedRows:1}]}
+ if(sql.startsWith('DELETE FROM ledger_admin_sessions WHERE expires_at'))return [{affectedRows:0}];
+ if(sql.startsWith('SELECT token_hash FROM ledger_admin_sessions'))return [[...(adminSessions.has(args[0])?[{token_hash:args[0]}]:[])]];
+ if(sql.startsWith('SELECT u.id,u.email,u.created_at,s.payload')){
+  const rows=[...users.values()].map(u=>({id:u.id,email:u.email,created_at:u.created_at,payload:states.get(u.id)?.payload})).sort((a,b)=>b.id-a.id);
+  if(sql.includes('WHERE u.id=?'))return [rows.filter(u=>String(u.id)===String(args[0]))];
+  return [rows.filter(u=>args.length===0||u.id<args[0]).slice(0,25)];
+ }
  if(sql.startsWith('INSERT INTO ledger_sessions')){sessions.set(args[0],args[1]);return [{affectedRows:1}]}
  if(sql.startsWith('DELETE FROM ledger_sessions WHERE token_hash')){sessions.delete(args[0]);return [{affectedRows:1}]}
  if(sql.startsWith('DELETE FROM ledger_sessions WHERE expires_at'))return [{affectedRows:0}];
@@ -19,7 +28,7 @@ const execute=async(sql,args=[])=>{
 };
 const pool={query:async()=>[[]],execute,getConnection:async()=>({execute,beginTransaction:async()=>{},commit:async()=>{},rollback:async()=>{},release(){}})};
 mock.module('mysql2/promise',{defaultExport:{createPool:()=>pool}});
-process.env.ADMIN_PASSWORD='legacy-test-password';process.env.DATABASE_URL='mysql://test:test@127.0.0.1/test';process.env.NODE_ENV='development';process.env.PORT='31001';process.env.APP_ORIGIN='http://127.0.0.1:31001';
+process.env.ADMIN_PASSWORD='legacy-test-password';process.env.ADMIN_PANEL_EMAIL='admin-test@example.com';process.env.ADMIN_PANEL_PASSWORD='admin-test-only-password';process.env.DATABASE_URL='mysql://test:test@127.0.0.1/test';process.env.NODE_ENV='development';process.env.PORT='31001';process.env.APP_ORIGIN='http://127.0.0.1:31001';
 const realFetch=globalThis.fetch;
 globalThis.fetch=async(input,options)=>{if(String(input).startsWith('https://www.youtube.com/watch'))return new Response('var ytInitialPlayerResponse = '+JSON.stringify({playabilityStatus:{status:'OK'},videoDetails:{videoId:'abcdefghijk',title:'Test video',viewCount:'500'},microformat:{playerMicroformatRenderer:{publishDate:'2026-12-30T08:30:00Z'}}})+';');if(String(input).startsWith('https://www.youtube.com/oembed'))return Response.json({title:'Test video'});return realFetch(input,options)};
 try{
@@ -66,6 +75,27 @@ try{
  assert.equal((await call('/api/state','GET',undefined,a)).status,401);
  const login=await call('/api/auth/login','POST',{email:a.email,password});assert.equal(login.status,200);const renewed={email:a.email,cookie:login.headers.get('set-cookie').split(';')[0]};
  const restored=(await (await call('/api/state','GET',undefined,renewed)).json()).data;assert.equal(restored.records[0].views,400);assert.deepEqual(restored.records[0].tags,['Editor 1','Comedy']);assert.deepEqual(restored.channelTags,[{channel:'Example',tags:['Campaign A','US']}]);
+ const adminPage=await realFetch(url+'/admin');assert.equal(adminPage.status,200);assert.match(await adminPage.text(),/Administrator sign in/);
+ assert.equal((await call('/api/admin/overview')).status,401);
+ assert.equal((await call('/api/admin/overview','GET',undefined,renewed)).status,401);
+ assert.equal((await call('/api/admin/users/1','GET',undefined,renewed)).status,401);
+ assert.equal((await call('/api/admin/login','POST',{email:a.email,password})).status,401);
+ assert.equal((await call('/api/admin/login','POST',{email:'admin-test@example.com',password:'wrong-admin-password'})).status,401);
+ assert.equal((await call('/api/admin/login','POST',{email:'admin-test@example.com',password:'admin-test-only-password'},undefined,'https://unrelated.test')).status,403);
+ const adminLogin=await call('/api/admin/login','POST',{email:'admin-test@example.com',password:'admin-test-only-password'});
+ assert.equal(adminLogin.status,200);const adminCookie=adminLogin.headers.get('set-cookie');assert.match(adminCookie,/HttpOnly/);assert.match(adminCookie,/SameSite=Strict/);assert.match(adminCookie,/Path=\/api\/admin/);
+ const admin={cookie:adminCookie.split(';')[0],email:'admin-test@example.com'};
+ const overview=await (await call('/api/admin/overview','GET',undefined,admin)).json();
+ assert.equal(overview.totals.users,2);assert.equal(overview.totals.channels,2);assert.equal(overview.totals.videos,1);assert.equal(overview.totals.views,400);
+ assert.equal(overview.users.length,2);assert.ok(!JSON.stringify(overview).includes('password_hash'));
+ const first=(await (await call('/api/admin/overview?search=Example','GET',undefined,admin)).json());
+ assert.equal(first.matched,2); // both account emails contain example.com
+ const specific=(await (await call('/api/admin/overview?search=Old%20channel','GET',undefined,admin)).json());assert.equal(specific.matched,1);assert.equal(specific.users[0].email,b.email);
+ const userDetail=await (await call('/api/admin/users/1','GET',undefined,admin)).json();assert.equal(userDetail.user.email,a.email);assert.equal(userDetail.data.records[0].views,400);assert.deepEqual(userDetail.data.records[0].tags,['Editor 1','Comedy']);assert.ok(!JSON.stringify(userDetail).includes('password_hash'));
+ assert.equal((await call('/api/admin/users/1','DELETE',{},admin)).status,404);
+ assert.equal((await call('/api/state','GET',undefined,admin)).status,401);
+ assert.equal((await call('/api/admin/logout','POST',{},admin)).status,200);
+ assert.equal((await call('/api/admin/overview','GET',undefined,admin)).status,401);
  const js=await readFile('public/app.js','utf8');
  const tagHelpers=js.slice(js.indexOf('const fold='),js.indexOf('for(const r of records)'));
  const tagContext=vm.createContext({channelTags:[],Map,Set,String,Error});
@@ -76,6 +106,6 @@ try{
  const fn=js.slice(js.indexOf('async function refreshAll()'),js.indexOf("for(const b of document.querySelectorAll('.refresh'))b.onclick=refreshAll;"));
  const context=vm.createContext({records:[{videoId:'a',views:100,tags:['Campaign A']},{videoId:'b',views:null},{videoId:'c',views:200},{videoId:'d',views:10}],refreshing:false,lastRefresh:null,lastRun:null,setRefresh(){},toast(){},persist(){},render(){},request:async()=>[{id:'a',views:150},{id:'b',views:500},{id:'d',views:8}],withMetadata:r=>r,Date,Number,Map,Set,JSON});
  vm.runInContext(fn,context);await context.refreshAll();assert.equal(context.lastRun.delta,48);assert.equal(context.lastRun.compared,2);assert.equal(context.lastRun.baseline,1);assert.equal(context.lastRun.failed,1);assert.equal(context.records[2].views,200);assert.deepEqual(context.records[0].tags,['Campaign A']);
- console.log('PASS: custom tags, input validation, tag persistence, account isolation, signup, password hashing, login, logout, session revocation, isolated state, cross-tab account change, legacy import, revision conflict, origin rejection, view metadata and refresh delta (mock DB).');
+ console.log('PASS: admin login, read-only administration, user access denial, admin session revocation, overview totals, admin filter, password isolation, custom tags, input validation, tag persistence, account isolation, signup, password hashing, login, logout, session revocation, isolated state, cross-tab account change, legacy import, revision conflict, origin rejection, view metadata and refresh delta (mock DB).');
  process.exit(0);
 }catch(e){console.error(e);process.exit(1)}

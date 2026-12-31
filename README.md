@@ -1,6 +1,6 @@
 # Upload Ledger / Views Tracker
 
-A premium dark creator workspace for tracking YouTube channels, upload schedules and manual view refreshes. Each email/password account has its own MySQL-backed records and analytics.
+A light editorial creator workspace for tracking YouTube channels, upload schedules and manual view refreshes. Each email/password account has its own MySQL-backed records and analytics.
 
 ## Deploy to Hostinger
 1. Connect the **Node.js web application** to this repository, branch `main`. Express, Node.js 22.x or newer, repository root, entry file `server.js`, npm. No frontend build step.
@@ -8,6 +8,10 @@ A premium dark creator workspace for tracking YouTube channels, upload schedules
 3. Set `NODE_ENV=production` and `APP_ORIGIN` to the exact HTTPS website origin (no trailing slash). Keep the previous `ADMIN_PASSWORD` only if migration of old records is needed. `ADMIN_USERNAME` is no longer used.
 4. Deploy/redeploy. The app automatically creates the new users, sessions and per-user state tables without deleting the previous table. Check `/live` and `/health` before testing signup, login and persistence across browsers.
 5. Register an account with an email address and a unique password of at least 8 characters (prefer a longer unique passphrase). The website does not send verification or password-reset emails; email ownership is not verified. Add email verification and recovery before a wider public launch.
+
+## Administrator panel
+Open `/admin` on the same HTTPS site. Configure `ADMIN_PANEL_EMAIL` and `ADMIN_PANEL_PASSWORD` (a unique password of at least 12 characters) in Hostinger environment variables and redeploy. This is a separate login, not the public signup or legacy admin password. Without both values, admin access is disabled. Never place real credentials in GitHub.
+The read-only dashboard lists registered users, account signup dates, tracked channels, videos, saved view totals and last refresh details. Search by email or channel, open a user, and inspect their channel tags, videos, counts and recorded times. The admin refresh reads saved data from MySQL; it does not fetch YouTube views. The dashboard sums tracked records rather than deduplicating the same video across accounts. Admin sessions are separate, expire after eight hours, and are invalidated when administration credentials change. The app does not return user password hashes. The public signup discloses authorized administrator access to account records. Enable email verification and recovery before a broader public launch.
 
 ## Organize channels and videos with tags
 Add your own comma-separated tags when creating a channel or recording a video. Edit tags later from the channel or video details. Filter channel cards by matching channel or video tags, and filter a channel’s video history by video tag. Labels are account-private, case-insensitive for filtering, and included in JSON backups and CSV exports. Existing records have no tags until edited. Up to 12 tags, 40 characters each, per record or channel. No database migration is required because tags are stored in the existing versioned state payload.
