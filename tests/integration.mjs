@@ -71,6 +71,7 @@ try{
  assert.deepEqual((await (await call('/api/state','GET',undefined,b)).json()).data.channels,['Old channel']);
  assert.equal((await call('/api/legacy/import','POST',{password:'legacy-test-password'},a)).status,409);
  const view=await call('/api/views','POST',{ids:['abcdefghijk'],mode:'views'},a);assert.equal((await view.json()).items[0].views,500);
+ const initial=await call('/api/views','POST',{ids:['abcdefghijk'],mode:'metadata'},a);const meta=(await initial.json()).items[0];assert.equal(meta.views,500);assert.equal(meta.title,'Test video');assert.equal(meta.publishedAt,'2026-12-30T08:30:00Z');
  assert.equal((await call('/api/auth/logout','POST',{},a)).status,200);
  assert.equal((await call('/api/state','GET',undefined,a)).status,401);
  const login=await call('/api/auth/login','POST',{email:a.email,password});assert.equal(login.status,200);const renewed={email:a.email,cookie:login.headers.get('set-cookie').split(';')[0]};
@@ -112,6 +113,12 @@ try{
  assert.equal((await call('/api/admin/logout','POST',{},admin)).status,200);
  assert.equal((await call('/api/admin/overview','GET',undefined,admin)).status,401);
  const js=await readFile('public/app.js','utf8');
+ const initialHelper=js.slice(js.indexOf('function withInitialViews('),js.indexOf("$('videoForm').onsubmit"));
+ const initialContext=vm.createContext({Date,Number,withMetadata:(r,i)=>({...r,title:i.title||r.title})});
+ vm.runInContext(initialHelper,initialContext);
+ const baseline=initialContext.withInitialViews({title:'',views:null},{title:'Video',views:500});assert.equal(baseline.views,500);assert.equal(baseline.delta,null);assert.equal(baseline.unavailable,false);assert.ok(baseline.updated);
+ const zero=initialContext.withInitialViews({}, {views:0});assert.equal(zero.views,0);assert.equal(zero.unavailable,false);
+ const missing=initialContext.withInitialViews({},null);assert.equal(missing.views,null);assert.equal(missing.unavailable,true);assert.equal(missing.updated,null);
  const tagHelpers=js.slice(js.indexOf('const fold='),js.indexOf('for(const r of records)'));
  const tagContext=vm.createContext({channelTags:[],Map,Set,String,Error});
  vm.runInContext(tagHelpers,tagContext);
@@ -125,6 +132,6 @@ try{
  const fn=js.slice(js.indexOf('async function refreshAll()'),js.indexOf("for(const b of document.querySelectorAll('.refresh'))b.onclick=refreshFromWorkspace;"));
  const context=vm.createContext({records:[{videoId:'a',views:100,tags:['Campaign A']},{videoId:'b',views:null},{videoId:'c',views:200},{videoId:'d',views:10}],refreshing:false,lastRefresh:null,lastRun:null,setRefresh(){},toast(){},persist(){},render(){},request:async()=>[{id:'a',views:150},{id:'b',views:500},{id:'d',views:8}],withMetadata:r=>r,Date,Number,Map,Set,JSON});
  vm.runInContext(fn,context);await context.refreshAll();assert.equal(context.lastRun.delta,48);assert.equal(context.lastRun.compared,2);assert.equal(context.lastRun.baseline,1);assert.equal(context.lastRun.failed,1);assert.equal(context.records[2].views,200);assert.deepEqual(context.records[0].tags,['Campaign A']);
- console.log('PASS: user/admin channel deletion, stale write rejection, channel isolation, admin login, user access denial, admin session revocation, overview totals, admin filter, password isolation, custom tags, input validation, tag persistence, account isolation, signup, password hashing, login, logout, session revocation, isolated state, cross-tab account change, legacy import, revision conflict, origin rejection, view metadata and refresh delta (mock DB).');
+ console.log('PASS: initial view retrieval and baseline, user/admin channel deletion, stale write rejection, channel isolation, admin login, user access denial, admin session revocation, overview totals, admin filter, password isolation, custom tags, input validation, tag persistence, account isolation, signup, password hashing, login, logout, session revocation, isolated state, cross-tab account change, legacy import, revision conflict, origin rejection, view metadata and refresh delta (mock DB).');
  process.exit(0);
 }catch(e){console.error(e);process.exit(1)}

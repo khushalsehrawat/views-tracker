@@ -55,7 +55,7 @@ async function embedMetadata(id){
 async function getVideo(id,mode){
  if(mode==='metadata'){
   const [watch,embed]=await Promise.all([watchMetadata(id),embedMetadata(id)]);
-  return {id,title:watch.title||embed.title||'',publishedAt:watch.publishedAt,error:watch.error};
+  return {id,title:watch.title||embed.title||'',publishedAt:watch.publishedAt,views:watch.views,error:watch.error};
  }
  return watchMetadata(id);
 }
