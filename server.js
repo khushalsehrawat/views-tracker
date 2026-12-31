@@ -8,22 +8,25 @@ import youtube from './youtube.js';
 const app=express(),root=dirname(fileURLToPath(import.meta.url));
 const username=process.env.ADMIN_USERNAME||'admin',password=process.env.ADMIN_PASSWORD;
 const databaseUrl=process.env.DATABASE_URL;
-if(!password||password.length<12)throw new Error('Set ADMIN_PASSWORD to a unique password of at least 12 characters.');
-if(!databaseUrl&&!process.env.DB_NAME)throw new Error('Set DATABASE_URL or DB_NAME and DB_USER/DB_PASSWORD.');
-const pool=mysql.createPool(databaseUrl||{host:process.env.DB_HOST||'127.0.0.1',port:Number(process.env.DB_PORT||3306),database:process.env.DB_NAME,user:process.env.DB_USER,password:process.env.DB_PASSWORD,connectionLimit:5,waitForConnections:true});
-let dbInit;
+const authConfigured=typeof password==='string'&&password.length>=12;
+const dbConfigured=!!(databaseUrl||(process.env.DB_NAME&&process.env.DB_USER&&process.env.DB_PASSWORD!==undefined));
+let pool,dbInit;
 async function init(){
+ if(!dbConfigured)throw new Error('Database environment variables are missing or incomplete.');
+ if(!pool)pool=mysql.createPool(databaseUrl||{host:process.env.DB_HOST||'127.0.0.1',port:Number(process.env.DB_PORT||3306),database:process.env.DB_NAME,user:process.env.DB_USER,password:process.env.DB_PASSWORD,connectionLimit:5,waitForConnections:true});
  if(!dbInit)dbInit=(async()=>{await pool.query('CREATE TABLE IF NOT EXISTS upload_ledger_state (id TINYINT UNSIGNED NOT NULL PRIMARY KEY, revision INT UNSIGNED NOT NULL DEFAULT 0, payload LONGTEXT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');await pool.execute('INSERT IGNORE INTO upload_ledger_state (id, revision, payload) VALUES (1,0,?)',[JSON.stringify({records:[],channels:[],lastRefresh:null,lastRun:null})])})().catch(e=>{dbInit=null;throw e});
  return dbInit;
 }
-const digest=s=>createHash('sha256').update(s).digest(),expected=digest(username+':'+password);
+const digest=s=>createHash('sha256').update(s).digest(),expected=authConfigured?digest(username+':'+password):null;
 app.disable('x-powered-by');
 // Hostinger terminates TLS at its proxy. The application is intended for HTTPS only.
 app.set('trust proxy',1);
 app.use((req,res,next)=>{res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://i.ytimg.com data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});next()});
-app.get('/health',async(req,res)=>{try{await init();res.json({status:'ok'})}catch{res.status(503).json({status:'unavailable'})}});
+app.get('/live',(req,res)=>res.json({status:'running'}));
+app.get('/health',async(req,res)=>{if(!authConfigured)return res.status(503).json({status:'unavailable'});try{await init();res.json({status:'ok'})}catch(e){console.error('Health check database unavailable:',e.code||e.name);res.status(503).json({status:'unavailable'})}});
 const attempts=new Map();
 app.use((req,res,next)=>{
+ if(!authConfigured)return res.status(503).send('Dashboard temporarily unavailable. Contact the administrator.');
  const key=req.ip||'unknown',now=Date.now(),old=attempts.get(key);
  if(old&&old.until>now&&old.count>=20)return res.status(429).send('Too many failed authentication attempts. Try again later.');
  const raw=req.get('authorization')||'';let valid=false;
@@ -76,4 +79,10 @@ app.post('/api/views',async(req,res)=>{
 app.use(express.static(resolve(root,'public'),{etag:false,maxAge:0}));
 app.use((err,req,res,next)=>{console.error('Request failed:',err.type||err.name);res.status(err.type==='entity.too.large'?413:400).json({error:'Request could not be processed'})});
 const port=Number(process.env.PORT||3000);
-init().then(()=>app.listen(port,'0.0.0.0',()=>console.log('Upload Ledger listening on '+port))).catch(err=>{console.error('Database initialization failed:',err.code||err.name);process.exit(1)});
+console.log('Upload Ledger booting; Node '+process.version);
+app.listen(port,'0.0.0.0',()=>{
+ console.log('Upload Ledger listening on '+port);
+ if(!authConfigured)console.error('ADMIN_PASSWORD is missing or shorter than 12 characters. Dashboard remains locked.');
+ if(!dbConfigured)console.error('Database configuration missing. Set DATABASE_URL or complete DB_NAME, DB_USER and DB_PASSWORD.');
+ else init().then(()=>console.log('Database initialized successfully')).catch(err=>console.error('Database initialization failed:',err.code||err.name));
+});
