@@ -37,3 +37,5 @@ Node 22+, MySQL, `npm install`, `node --env-file=.env server.js`. Set `NODE_ENV=
 
 ### Administrator password reset
 Open a user account in /admin and choose **Reset password**. Enter the new password twice (8–128 characters) and re-enter the separate administrator password. Existing user sessions are revoked atomically, and saved account records are preserved. Existing passwords are never displayed or recoverable; the new password is stored only as a salted hash. No additional environment variables are needed.
+
+Password storage compatibility: new scrypt hashes use 32-byte keys and occupy 97 characters, fitting the existing password column. The previous 161-character format and its exact 160-character truncated form are supported and upgraded after a successful login. Malformed hashes fail safely; administrators can reset an affected account if needed. No database migration is required.

@@ -1,15 +1,16 @@
 import {mock} from 'node:test';
 import assert from 'node:assert/strict';
+import {scryptSync} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
 const users=new Map(),states=new Map(),sessions=new Map(),adminSessions=new Set();
 const legacy={channels:['Old channel'],records:[],lastRefresh:null,lastRun:null};
 const execute=async(sql,args=[])=>{
- if(sql.startsWith('INSERT INTO ledger_users')){if(users.has(args[0]))throw Object.assign(Error('duplicate'),{code:'ER_DUP_ENTRY'});const id=users.size+1;users.set(args[0],{id,email:args[0],password_hash:args[1],created_at:new Date().toISOString()});return [{insertId:id}]}
+ if(sql.startsWith('INSERT INTO ledger_users')){if(users.has(args[0]))throw Object.assign(Error('duplicate'),{code:'ER_DUP_ENTRY'});const id=users.size+1;users.set(args[0],{id,email:args[0],password_hash:args[1].slice(0,160),created_at:new Date().toISOString()});return [{insertId:id}]}
  if(sql.startsWith('INSERT INTO ledger_user_state')){states.set(args[0],{revision:0,payload:args[1]});return [{affectedRows:1}]}
  if(sql.startsWith('SELECT id,email,password_hash'))return [[users.get(args[0])].filter(Boolean)];
  if(sql.startsWith('SELECT password_hash FROM ledger_users'))return [[...users.values()].filter(u=>String(u.id)===String(args[0])).map(u=>({password_hash:u.password_hash}))];
- if(sql.startsWith('UPDATE ledger_users SET password_hash')){const user=[...users.values()].find(u=>String(u.id)===String(args[1]));if(!user)return [{affectedRows:0}];user.password_hash=args[0];return [{affectedRows:1}]}
+ if(sql.startsWith('UPDATE ledger_users SET password_hash')){const user=[...users.values()].find(u=>String(u.id)===String(args[1]));if(!user)return [{affectedRows:0}];user.password_hash=args[0].slice(0,160);return [{affectedRows:1}]}
  if(sql.startsWith('DELETE FROM ledger_sessions WHERE user_id')){let n=0;for(const [key,id] of sessions)if(String(id)===String(args[0])){sessions.delete(key);n++}return [{affectedRows:n}]}
  if(sql.startsWith('INSERT INTO ledger_admin_sessions')){adminSessions.add(args[0]);return [{affectedRows:1}]}
  if(sql.startsWith('DELETE FROM ledger_admin_sessions WHERE token_hash')){adminSessions.delete(args[0]);return [{affectedRows:1}]}
@@ -46,6 +47,7 @@ try{
  assert.equal((await call('/api/auth/signup','POST',{email:'short@example.com',password:'1234567'})).status,400);
  const create=async email=>{const r=await call('/api/auth/signup','POST',{email,password});assert.equal(r.status,200);const cookie=r.headers.get('set-cookie');assert.match(cookie,/HttpOnly/);assert.match(cookie,/SameSite=Lax/);return {email,cookie:cookie.split(';')[0]}};
  const a=await create('first@example.com'),b=await create('second@example.com');
+ assert.equal(users.get(a.email).password_hash.length,97);assert.equal(users.get(b.email).password_hash.length,97);
  assert.notEqual(a.cookie,b.cookie);assert.notEqual(users.get(a.email).password_hash,users.get(b.email).password_hash);assert.ok(!users.get(a.email).password_hash.includes(password));
  assert.equal((await call('/api/auth/signup','POST',{email:a.email,password})).status,409);
  assert.equal((await call('/api/auth/login','POST',{email:a.email,password:'wrong-password-123'})).status,401);
@@ -129,6 +131,25 @@ try{
  assert.equal((await call('/api/state','GET',undefined,b)).status,200);
  assert.equal((await call('/api/auth/login','POST',{email:a.email,password})).status,401);
  const newLogin=await call('/api/auth/login','POST',{email:a.email,password:newPassword});assert.equal(newLogin.status,200);
+ assert.equal(users.get(a.email).password_hash.length,97);
+ // Reproduce Hostinger's exact 160-character legacy truncation after reset.
+ const oldHash=(value,salt='a'.repeat(32))=>salt+':'+scryptSync(value,salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024}).toString('hex');
+ const legacyHash=oldHash(newPassword);assert.equal(legacyHash.length,161);
+ users.get(a.email).password_hash=legacyHash.slice(0,160);
+ const logFromOtherIp=(email,password)=>realFetch(url+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json',Origin:url,'X-Forwarded-For':'198.51.100.12'},body:JSON.stringify({email,password})});
+ assert.equal((await logFromOtherIp(a.email,'wrong-password')).status,401);
+ const recoveredLogin=await logFromOtherIp(a.email,newPassword);assert.equal(recoveredLogin.status,200);
+ assert.equal(users.get(a.email).password_hash.length,97);
+ assert.equal((await logFromOtherIp(a.email,newPassword)).status,200);
+ // Complete old 161-character hashes also verify and upgrade.
+ users.get(b.email).password_hash=oldHash(password,'b'.repeat(32));
+ assert.equal((await logFromOtherIp(b.email,password)).status,200);
+ assert.equal(users.get(b.email).password_hash.length,97);
+ // Corrupt hashes must reject safely rather than throwing a crypto length error.
+ users.get(b.email).password_hash='a'.repeat(32)+':abcd';
+ assert.equal((await logFromOtherIp(b.email,password)).status,401);
+ assert.equal((await logFromOtherIp('notfound@example.com',password)).status,401);
+
  const resetSession={email:a.email,cookie:newLogin.headers.get('set-cookie').split(';')[0]};
  assert.deepEqual((await (await call('/api/state','GET',undefined,resetSession)).json()).data,retained);
  assert.equal((await call('/api/admin/logout','POST',{},admin)).status,200);

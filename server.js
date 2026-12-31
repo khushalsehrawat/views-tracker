@@ -29,13 +29,23 @@ async function init(){
 }
 const digest=s=>createHash('sha256').update(s).digest(),tokenHash=s=>digest(s).toString('hex');
 const scrypt=promisify(scryptCallback);
-async function hashPassword(value,salt=randomBytes(16).toString('hex')){
- const key=await scrypt(value,salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024});
+// A 64-byte key encoded as hex made the old hash 161 characters, one more
+// than the existing VARCHAR(160). New 32-byte keys retain 256-bit strength
+// and fit in 97 characters without a database schema change.
+const SCRYPT_OPTIONS={N:32768,r:8,p:1,maxmem:64*1024*1024};
+async function hashPassword(value,salt=randomBytes(16).toString('hex'),keyLength=32){
+ const key=await scrypt(value,salt,keyLength,SCRYPT_OPTIONS);
  return salt+':'+key.toString('hex');
 }
 async function checkPassword(value,stored){
- const [salt,key]=stored.split(':');const computed=await hashPassword(value,salt);
- return timingSafeEqual(Buffer.from(computed.split(':')[1],'hex'),Buffer.from(key,'hex'));
+ // Recognize only the exact known formats. The old database can have removed
+ // the final hex digit; verify all remaining 508 bits and upgrade on login.
+ const match=typeof stored==='string'&&/^([a-f0-9]{32}):([a-f0-9]{64}|[a-f0-9]{127,128})$/.exec(stored);
+ const salt=match?match[1]:'00000000000000000000000000000000';
+ const key=match?match[2]:'00'.repeat(32);
+ const computed=(await hashPassword(value,salt,key.length===64?32:64)).split(':')[1];
+ const valid=timingSafeEqual(Buffer.from(computed.slice(0,key.length),'ascii'),Buffer.from(key,'ascii'));
+ return Boolean(match&&valid);
 }
 app.disable('x-powered-by');
 // Hostinger terminates TLS at its proxy. The application is intended for HTTPS only.
@@ -68,7 +78,7 @@ const normalizeEmail=v=>typeof v==='string'?v.trim().toLowerCase():'';
 const validEmail=v=>v.length<=254&&/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(v);
 const validPassword=v=>typeof v==='string'&&v.length>=8&&v.length<=128;
 function sessionToken(req){const match=(req.get('cookie')||'').match(/(?:^|;\s*)ledger_session=([a-f0-9]{64})(?:;|$)/);return match?.[1]||null}
-async function issueSession(req,res,user){
+async function issueSession(req,res,user,replacementHash=null){
  const token=randomBytes(32).toString('hex');
  const connection=await pool.getConnection();
  try{
@@ -76,6 +86,11 @@ async function issueSession(req,res,user){
   const [rows]=await connection.execute('SELECT password_hash FROM ledger_users WHERE id=? FOR UPDATE',[user.id]);
   if(!rows.length||rows[0].password_hash!==user.password_hash){
    await connection.rollback();return res.status(401).json({error:'Password changed. Sign in again.'});
+  }
+  if(replacementHash){
+   await connection.execute('UPDATE ledger_users SET password_hash=? WHERE id=?',[replacementHash,user.id]);
+   const [saved]=await connection.execute('SELECT password_hash FROM ledger_users WHERE id=? FOR UPDATE',[user.id]);
+   if(saved[0]?.password_hash!==replacementHash)throw Error('Password hash storage mismatch');
   }
   const old=sessionToken(req);if(old)await connection.execute('DELETE FROM ledger_sessions WHERE token_hash=?',[tokenHash(old)]);
   await connection.execute('DELETE FROM ledger_sessions WHERE expires_at <= UTC_TIMESTAMP()');
@@ -98,6 +113,7 @@ app.post('/api/auth/signup',rateLimit,async(req,res)=>{
  let connection;
  try{await init();const hash=await hashPassword(pass);connection=await pool.getConnection();await connection.beginTransaction();
  const [user]=await connection.execute('INSERT INTO ledger_users (email,password_hash) VALUES (?,?)',[email,hash]);
+ const [saved]=await connection.execute('SELECT password_hash FROM ledger_users WHERE id=? FOR UPDATE',[user.insertId]);if(saved[0]?.password_hash!==hash)throw Error('Password hash storage mismatch');
  await connection.execute('INSERT INTO ledger_user_state (user_id,revision,payload) VALUES (?,0,?)',[user.insertId,JSON.stringify(emptyState())]);await connection.commit();connection.release();connection=null;
  await issueSession(req,res,{id:user.insertId,email,password_hash:hash});
  }catch(e){if(connection)await connection.rollback().catch(()=>{});if(e.code==='ER_DUP_ENTRY')return res.status(409).json({error:'Unable to create this account. Try signing in.'});console.error('Signup failed:',e.code||e.name);res.status(503).json({error:'Unable to create account. Try again later.'})}finally{connection?.release()}
@@ -106,8 +122,10 @@ app.post('/api/auth/login',rateLimit,async(req,res)=>{
  const email=normalizeEmail(req.body?.email),pass=req.body?.password;
  if(!validEmail(email)||!validPassword(pass))return res.status(401).json({error:'Invalid email or password.'});
  try{await init();const [users]=await pool.execute('SELECT id,email,password_hash FROM ledger_users WHERE email=?',[email]);const user=users[0];
- const valid=await checkPassword(pass,user?.password_hash||'00000000000000000000000000000000:'+ '00'.repeat(64));
- if(!user||!valid)return res.status(401).json({error:'Invalid email or password.'});await issueSession(req,res,user);
+ const valid=await checkPassword(pass,user?.password_hash);
+ if(!user||!valid)return res.status(401).json({error:'Invalid email or password.'});
+ const replacementHash=user.password_hash.length===97?null:await hashPassword(pass);
+ await issueSession(req,res,user,replacementHash);
  }catch(e){console.error('Login failed:',e.code||e.name);res.status(503).json({error:'Unable to sign in. Try again later.'})}
 });
 app.get('/api/auth/me',requireUser,(req,res)=>res.json({email:req.user.email,legacyImportAvailable:legacyConfigured}));
@@ -213,6 +231,8 @@ app.post('/api/admin/users/:id/password',adminRateLimit,async(req,res)=>{
   connection=await pool.getConnection();await connection.beginTransaction();
   const [result]=await connection.execute('UPDATE ledger_users SET password_hash=? WHERE id=?',[hash,id]);
   if(!result.affectedRows){await connection.rollback();return res.status(404).json({error:'User not found.'})}
+  const [saved]=await connection.execute('SELECT password_hash FROM ledger_users WHERE id=? FOR UPDATE',[id]);
+  if(saved[0]?.password_hash!==hash)throw Error('Password hash storage mismatch');
   await connection.execute('DELETE FROM ledger_sessions WHERE user_id=?',[id]);
   await connection.commit();
   console.info('Administrator password reset for user ID',id);
