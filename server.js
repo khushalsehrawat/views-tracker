@@ -221,7 +221,7 @@ app.post('/api/admin/users/:id/password',adminRateLimit,async(req,res)=>{
  finally{connection?.release()}
 });
 app.use('/api/admin',(req,res)=>res.status(404).json({error:'Admin endpoint not found.'}));
-app.get('/admin',(req,res)=>res.sendFile(resolve(root,'public','admin.html')));
+app.get('/admin',(req,res)=>res.sendFile(resolve(root,'public','admin.html'),{cacheControl:false}));
 app.use('/api',requireUser,(req,res,next)=>{
  if(req.get('x-ledger-account')!==req.user.email)return res.status(409).json({error:'Account changed in another tab. Reload before continuing.'});
  next();
@@ -322,7 +322,7 @@ app.post('/api/legacy/import',rateLimit,async(req,res)=>{
 app.post('/api/views',async(req,res)=>{
  try{const request=new Request('https://tracker.internal/api/views',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(req.body)});const result=await youtube.fetch(request);res.status(result.status).type('application/json').send(await result.text())}catch{res.status(503).json({error:'YouTube metadata unavailable'})}
 });
-app.use(express.static(resolve(root,'public'),{etag:false,maxAge:0}));
+app.use(express.static(resolve(root,'public'),{etag:false,cacheControl:false,maxAge:0}));
 app.use((err,req,res,next)=>{console.error('Request failed:',err.type||err.name);res.status(err.type==='entity.too.large'?413:400).json({error:'Request could not be processed'})});
 const port=Number(process.env.PORT||3000);
 console.log('Upload Ledger booting; Node '+process.version);

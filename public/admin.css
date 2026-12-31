@@ -19,3 +19,15 @@ dialog p{font-size:13px;color:var(--muted);line-height:1.55}
 #resetPasswordAccount{overflow-wrap:anywhere}
 #resetPasswordForm input{font-weight:400}
 @media(max-width:420px){.detail-heading{flex-direction:column}#resetUserPassword{width:100%}}
+ 
+.reset-password-panel{margin:0 0 19px}
+.reset-password-panel>summary{display:flex;width:max-content;max-width:100%;margin-left:auto;align-items:center;gap:12px;list-style:none;cursor:pointer}
+.reset-password-panel>summary::-webkit-details-marker{display:none}
+.reset-password-panel>summary::after{content:"+";font-size:20px;line-height:1}
+.reset-password-panel[open]>summary::after{content:"−"}
+.reset-password-panel .reset-password-card{margin-top:12px;padding:22px;border:1px solid var(--line);border-radius:10px;background:var(--paper)}
+#resetPasswordForm{display:grid;gap:14px;max-width:520px;margin:0 auto}
+#resetPasswordForm h2{margin:0;font-size:20px}
+#resetPasswordForm p{margin:0;color:var(--muted);overflow-wrap:anywhere}
+#resetPasswordForm p.error{color:#a43f31}
+@media(max-width:420px){.reset-password-panel>summary{width:100%;justify-content:space-between}.reset-password-panel .reset-password-card{padding:16px}}

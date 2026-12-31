@@ -12,12 +12,12 @@ async function api(path,method='GET',body){
 function showLogin(message=''){$('dashboard').hidden=true;$('loginView').hidden=false;$('adminIdentity').hidden=true;$('logout').hidden=true;loginError(message)}
 function showDashboard(email){$('loginView').hidden=true;$('dashboard').hidden=false;$('adminIdentity').textContent=email;$('adminIdentity').hidden=false;$('logout').hidden=false;$('today').textContent=new Intl.DateTimeFormat('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(new Date());toast('')}
 function handleError(e){if(e.status===401){showLogin(e.message)}else toast(e.message,true)}
-function setBusy(value){busy=value;$('refresh').disabled=value;$('floatingRefresh').disabled=value;$('searchForm').querySelector('button').disabled=value}
+function setBusy(value){busy=value;$('confirmPasswordReset').disabled=value;$('refresh').disabled=value;$('floatingRefresh').disabled=value;$('searchForm').querySelector('button').disabled=value}
 function tags(values){const el=node('div','tags');for(const t of values||[])el.append(node('span','tag',t));return el}
 function cell(tr,txt,cls=''){const el=node('td',cls,txt);tr.append(el);return el}
 function deltaText(run){return run&&run.compared>0?(run.delta>0?'+':'')+fmt(run.delta):'—'}
 async function loadList(){
- if(busy)return;setBusy(true);toast('');selectedUser=null;$('listView').hidden=false;$('detailView').hidden=true;$('refresh').textContent='↻ Refresh records';
+ if(busy)return;closePasswordPanel();setBusy(true);toast('');selectedUser=null;$('listView').hidden=false;$('detailView').hidden=true;$('refresh').textContent='↻ Refresh records';
  try{
  const data=await api('/overview?'+new URLSearchParams({page:String(page),search}));
  page=data.page;const t=data.totals;
@@ -36,13 +36,13 @@ async function loadList(){
  }catch(e){handleError(e)}finally{setBusy(false)}
 }
 async function openUser(id,keepFilter=false){
- if(busy)return;setBusy(true);toast('');
+ if(busy)return;closePasswordPanel();setBusy(true);toast('');
  try{
   const result=await api('/users/'+encodeURIComponent(id));selectedUser=id;detail=result;
   if(!keepFilter){selectedChannel=null;videoPage=1;$('videoSearch').value=''}
   if(selectedChannel&&!result.data?.channels.some(c=>fold(c)===fold(selectedChannel)))selectedChannel=null;
   $('listView').hidden=true;$('detailView').hidden=false;$('refresh').textContent='↻ Refresh account';
-  const u=result.user;$('detailEmail').textContent=u.email;$('detailMeta').textContent='Registered '+date(u.createdAt)+' · Last successful refresh: '+stamp(u.lastRefresh);
+  const u=result.user;$('resetPasswordAccount').textContent=u.email;$('detailEmail').textContent=u.email;$('detailMeta').textContent='Registered '+date(u.createdAt)+' · Last successful refresh: '+stamp(u.lastRefresh);
   $('detailChannels').textContent=fmt(u.channels);$('detailVideos').textContent=fmt(u.videos);$('detailViews').textContent=u.knownVideos?fmt(u.views):'—';
   $('detailDelta').textContent=deltaText(u.lastRun);$('detailDelta').className=u.lastRun?.compared?(u.lastRun.delta>0?'positive':u.lastRun.delta<0?'negative':''):'';
   $('detailComparison').textContent=u.lastRun?fmt(u.lastRun.compared)+' comparable videos · '+fmt(u.lastRun.failed)+' unavailable':'No completed refresh';
@@ -103,32 +103,28 @@ $('adminDeleteForm').onsubmit=async event=>{
  }
 };
 
-let resetTarget=null,resetting=false;
-const resetDialog=$('resetPasswordDialog');
+let resetting=false;
+const resetPanel=$('resetPasswordPanel');
 function clearResetFields(){$('resetPasswordForm').reset();$('resetPasswordError').hidden=true;$('resetPasswordError').textContent=''}
-$('resetUserPassword').onclick=()=>{
- if(busy||!selectedUser||!detail?.user)return;
- resetTarget={id:selectedUser,email:detail.user.email};clearResetFields();
- $('resetPasswordAccount').textContent=resetTarget.email;resetDialog.showModal();
-};
-$('cancelPasswordReset').onclick=()=>{if(!resetting)resetDialog.close()};
-resetDialog.addEventListener('cancel',event=>{if(resetting)event.preventDefault()});
-resetDialog.addEventListener('close',()=>{clearResetFields();resetTarget=null});
+function closePasswordPanel(){resetPanel.open=false;clearResetFields()}
+resetPanel.addEventListener('toggle',()=>{if(!resetPanel.open&&!resetting)clearResetFields()});
+$('cancelPasswordReset').onclick=()=>{if(!resetting)closePasswordPanel()};
 $('resetPasswordForm').onsubmit=async event=>{
- event.preventDefault();if(resetting||busy||!resetTarget)return;
+ event.preventDefault();if(resetting||busy||!selectedUser||!detail?.user||!resetPanel.open)return;
  const newPassword=$('newUserPassword').value,confirmPassword=$('confirmUserPassword').value,administratorPassword=$('resetAdminPassword').value;
  const error=$('resetPasswordError');
- if(newPassword!==confirmPassword){error.textContent='The passwords do not match.';error.hidden=false;return}
+ if(newPassword.length<8||newPassword.length>128||newPassword!==confirmPassword){error.textContent='Enter matching passwords of 8–128 characters.';error.hidden=false;return}
  resetting=true;setBusy(true);error.hidden=true;
- $('confirmPasswordReset').disabled=true;$('cancelPasswordReset').disabled=true;
- const target=resetTarget;
+ $('cancelPasswordReset').disabled=true;
+ const target={id:selectedUser,email:detail.user.email};
  try{
   await api('/users/'+encodeURIComponent(target.id)+'/password','POST',{newPassword,confirmPassword,administratorPassword});
-  clearResetFields();resetDialog.close();toast('Password changed for '+target.email+'. Existing sessions have been signed out.');
+  closePasswordPanel();toast('Password changed for '+target.email+'. Existing sessions have been signed out.');
  }catch(e){
   $('resetAdminPassword').value='';error.textContent=e.message;error.hidden=false;
-  if(e.status===401){resetDialog.close();showLogin(e.message)}
- }finally{resetting=false;setBusy(false);$('confirmPasswordReset').disabled=false;$('cancelPasswordReset').disabled=false}
+  if(e.status===401){closePasswordPanel();showLogin(e.message)}
+  else resetPanel.open=true;
+ }finally{resetting=false;setBusy(false);$('cancelPasswordReset').disabled=false}
 };
 $('searchForm').onsubmit=e=>{e.preventDefault();if(busy)return;search=$('search').value.trim();page=1;loadList()};
 $('prevPage').onclick=()=>{if(!busy&&page>1){page--;loadList()}};
