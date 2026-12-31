@@ -45,6 +45,17 @@ try{
  assert.equal((await call('/api/state','GET',undefined,b,url,a.email)).status,409);
  assert.equal((await (await call('/api/state','GET',undefined,b)).json()).data.records.length,0);
  const saved=await (await call('/api/state','GET',undefined,a)).json();assert.equal(saved.revision,1);assert.equal(saved.data.records[0].views,400);
+ assert.deepEqual(saved.data.channelTags,[]);assert.deepEqual(saved.data.records[0].tags,[]);
+ const tagged={...data,channelTags:[{channel:'example',tags:['  Campaign A  ','US','campaign a']}],records:[{...data.records[0],tags:['Editor 1','Comedy','comedy']}]};
+ const saveTagged=payload=>call('/api/state','PUT',{revision:1,data:payload},a);
+ assert.equal((await saveTagged({...tagged,channelTags:[{channel:'unknown',tags:['Private']}]})).status,400);
+ assert.equal((await saveTagged({...tagged,records:[{...tagged.records[0],tags:['x'.repeat(41)]}]})).status,400);
+ assert.equal((await saveTagged(tagged)).status,200);
+ const savedTags=(await (await call('/api/state','GET',undefined,a)).json()).data;
+ assert.deepEqual(savedTags.channelTags,[{channel:'Example',tags:['Campaign A','US']}]);
+ assert.deepEqual(savedTags.records[0].tags,['Editor 1','Comedy']);
+ assert.deepEqual((await (await call('/api/state','GET',undefined,b)).json()).data.channelTags,[]);
+
  assert.equal((await call('/api/legacy/import','POST',{password:'incorrect'},b)).status,403);
  assert.equal((await call('/api/legacy/import','POST',{password:'legacy-test-password'},b)).status,200);
  assert.deepEqual((await (await call('/api/state','GET',undefined,b)).json()).data.channels,['Old channel']);
@@ -53,10 +64,17 @@ try{
  assert.equal((await call('/api/auth/logout','POST',{},a)).status,200);
  assert.equal((await call('/api/state','GET',undefined,a)).status,401);
  const login=await call('/api/auth/login','POST',{email:a.email,password});assert.equal(login.status,200);const renewed={email:a.email,cookie:login.headers.get('set-cookie').split(';')[0]};
- assert.equal((await (await call('/api/state','GET',undefined,renewed)).json()).data.records[0].views,400);
- const js=await readFile('public/app.js','utf8'),fn=js.slice(js.indexOf('async function refreshAll()'),js.indexOf("for(const b of document.querySelectorAll('.refresh'))b.onclick=refreshAll;"));
- const context=vm.createContext({records:[{videoId:'a',views:100},{videoId:'b',views:null},{videoId:'c',views:200},{videoId:'d',views:10}],refreshing:false,lastRefresh:null,lastRun:null,setRefresh(){},toast(){},persist(){},render(){},request:async()=>[{id:'a',views:150},{id:'b',views:500},{id:'d',views:8}],withMetadata:r=>r,Date,Number,Map,Set,JSON});
- vm.runInContext(fn,context);await context.refreshAll();assert.equal(context.lastRun.delta,48);assert.equal(context.lastRun.compared,2);assert.equal(context.lastRun.baseline,1);assert.equal(context.lastRun.failed,1);assert.equal(context.records[2].views,200);
- console.log('PASS: signup, password hashing, login, logout, session revocation, isolated state, cross-tab account change, legacy import, revision conflict, origin rejection, view metadata and refresh delta (mock DB).');
+ const restored=(await (await call('/api/state','GET',undefined,renewed)).json()).data;assert.equal(restored.records[0].views,400);assert.deepEqual(restored.records[0].tags,['Editor 1','Comedy']);assert.deepEqual(restored.channelTags,[{channel:'Example',tags:['Campaign A','US']}]);
+ const js=await readFile('public/app.js','utf8');
+ const tagHelpers=js.slice(js.indexOf('const fold='),js.indexOf('for(const r of records)'));
+ const tagContext=vm.createContext({channelTags:[],Map,Set,String,Error});
+ vm.runInContext(tagHelpers,tagContext);
+ assert.equal(vm.runInContext("JSON.stringify(parseTags('US, us, Comedy, , Editor 1'))",tagContext),'["US","Comedy","Editor 1"]');
+ assert.equal(vm.runInContext("setChannelTags('My Channel',parseTags('US, Comedy'));matchesTag(tagsForChannel('my channel'),'comedy')",tagContext),true);
+ assert.throws(()=>vm.runInContext("parseTags('x'.repeat(41))",tagContext));
+ const fn=js.slice(js.indexOf('async function refreshAll()'),js.indexOf("for(const b of document.querySelectorAll('.refresh'))b.onclick=refreshAll;"));
+ const context=vm.createContext({records:[{videoId:'a',views:100,tags:['Campaign A']},{videoId:'b',views:null},{videoId:'c',views:200},{videoId:'d',views:10}],refreshing:false,lastRefresh:null,lastRun:null,setRefresh(){},toast(){},persist(){},render(){},request:async()=>[{id:'a',views:150},{id:'b',views:500},{id:'d',views:8}],withMetadata:r=>r,Date,Number,Map,Set,JSON});
+ vm.runInContext(fn,context);await context.refreshAll();assert.equal(context.lastRun.delta,48);assert.equal(context.lastRun.compared,2);assert.equal(context.lastRun.baseline,1);assert.equal(context.lastRun.failed,1);assert.equal(context.records[2].views,200);assert.deepEqual(context.records[0].tags,['Campaign A']);
+ console.log('PASS: custom tags, input validation, tag persistence, account isolation, signup, password hashing, login, logout, session revocation, isolated state, cross-tab account change, legacy import, revision conflict, origin rejection, view metadata and refresh delta (mock DB).');
  process.exit(0);
 }catch(e){console.error(e);process.exit(1)}

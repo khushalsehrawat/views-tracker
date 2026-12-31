@@ -10,7 +10,7 @@ const app=express(),root=dirname(fileURLToPath(import.meta.url));
 const password=process.env.ADMIN_PASSWORD;
 const databaseUrl=process.env.DATABASE_URL;
 const legacyConfigured=typeof password==='string'&&password.length>=12;
-const emptyState=()=>({records:[],channels:[],lastRefresh:null,lastRun:null});
+const emptyState=()=>({records:[],channels:[],channelTags:[],lastRefresh:null,lastRun:null});
 const dbConfigured=!!(databaseUrl||(process.env.DB_NAME&&process.env.DB_USER&&process.env.DB_PASSWORD!==undefined));
 let pool,dbInit;
 async function init(){
@@ -111,6 +111,17 @@ const finiteCount=v=>Number.isSafeInteger(v)&&v>=0;
 const text=(v,n)=>typeof v==='string'?v.slice(0,n):'';
 const validDate=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T12:00:00Z'));
 const iso=v=>typeof v==='string'&&Number.isFinite(Date.parse(v))?new Date(v).toISOString():null;
+function cleanTags(value){
+ if(value===undefined||value===null)return [];
+ if(!Array.isArray(value)||value.length>12)throw Error('A maximum of 12 tags is allowed');
+ const result=[],seen=new Set();
+ for(const tag of value){
+  if(typeof tag!=='string'||tag.trim().length>40||/[\x00-\x1f\x7f,]/.test(tag))throw Error('Invalid tag (maximum 40 characters)');
+  const label=tag.trim();if(!label)continue;const key=label.toLowerCase();
+  if(!seen.has(key)){seen.add(key);result.push(label)}
+ }
+ return result;
+}
 function cleanState(value){
  if(!value||typeof value!=='object'||!Array.isArray(value.records)||!Array.isArray(value.channels)||value.records.length>5000||value.channels.length>500)throw Error('Invalid tracker data');
  const channels=[...new Set(value.channels.map(c=>text(c,100).trim()).filter(Boolean))],records=[],ids=new Set(),videos=new Set();
@@ -119,11 +130,21 @@ function cleanState(value){
   ids.add(r.id);videos.add(r.videoId);
   const channel=text(r.channel,100).trim();if(!channels.some(c=>c.toLowerCase()===channel.toLowerCase()))channels.push(channel);
   if(channels.length>500)throw Error('Too many channels');
-  records.push({id:text(r.id,128),videoId:r.videoId,channel,title:text(r.title,300),date:r.date,time:/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(r.time||'')?r.time:'',timeSource:['youtube','youtube-date','logged','recorded'].includes(r.timeSource)?r.timeSource:'recorded',created:finiteCount(r.created)?r.created:Date.now(),views:finiteCount(r.views)?r.views:null,updated:iso(r.updated),delta:Number.isSafeInteger(r.delta)?r.delta:null,unavailable:!!r.unavailable});
+  records.push({id:text(r.id,128),videoId:r.videoId,channel,tags:cleanTags(r.tags),title:text(r.title,300),date:r.date,time:/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(r.time||'')?r.time:'',timeSource:['youtube','youtube-date','logged','recorded'].includes(r.timeSource)?r.timeSource:'recorded',created:finiteCount(r.created)?r.created:Date.now(),views:finiteCount(r.views)?r.views:null,updated:iso(r.updated),delta:Number.isSafeInteger(r.delta)?r.delta:null,unavailable:!!r.unavailable});
  }
  let lastRun=null;const run=value.lastRun;
  if(run&&iso(run.at)&&['compared','baseline','refreshed','failed'].every(k=>finiteCount(run[k]))&&Number.isSafeInteger(run.delta))lastRun={at:iso(run.at),compared:run.compared,baseline:run.baseline,refreshed:run.refreshed,failed:run.failed,delta:run.delta};
- return {channels,records,lastRefresh:iso(value.lastRefresh),lastRun};
+ const channelTags=[];
+ if(value.channelTags!==undefined){
+  if(!Array.isArray(value.channelTags)||value.channelTags.length>500)throw Error('Invalid channel tags');
+  const seen=new Set();
+  for(const entry of value.channelTags){
+   if(!entry||typeof entry.channel!=='string')throw Error('Invalid channel tag entry');
+   const channel=channels.find(c=>c.toLowerCase()===entry.channel.trim().toLowerCase());if(!channel||seen.has(channel.toLowerCase()))throw Error('Invalid or duplicate tagged channel');
+   seen.add(channel.toLowerCase());const tags=cleanTags(entry.tags);if(tags.length)channelTags.push({channel,tags});
+  }
+ }
+ return {channels,channelTags,records,lastRefresh:iso(value.lastRefresh),lastRun};
 }
 app.get('/api/state',async(req,res)=>{
  try{await init();const [rows]=await pool.execute('SELECT revision,payload FROM ledger_user_state WHERE user_id=?',[req.user.id]);res.json({revision:rows[0].revision,data:JSON.parse(rows[0].payload)})}catch(e){console.error('State read failed:',e.code||e.name);res.status(503).json({error:'Database unavailable'})}

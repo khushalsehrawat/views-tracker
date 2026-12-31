@@ -9,6 +9,9 @@ A premium dark creator workspace for tracking YouTube channels, upload schedules
 4. Deploy/redeploy. The app automatically creates the new users, sessions and per-user state tables without deleting the previous table. Check `/live` and `/health` before testing signup, login and persistence across browsers.
 5. Register an account with an email address and a unique password of at least 12 characters. The website does not send verification or password-reset emails; email ownership is not verified. Add email verification and recovery before a wider public launch.
 
+## Organize channels and videos with tags
+Add your own comma-separated tags when creating a channel or recording a video. Edit tags later from the channel or video details. Filter channel cards by matching channel or video tags, and filter a channel’s video history by video tag. Labels are account-private, case-insensitive for filtering, and included in JSON backups and CSV exports. Existing records have no tags until edited. Up to 12 tags, 40 characters each, per record or channel. No database migration is required because tags are stored in the existing versioned state payload.
+
 ## Transfer existing tracker data
 The old single-dashboard table remains intact. If it contains data and the prior admin password is configured, sign up, open your empty account and click **Import previous tracker**. Enter the prior administrator password to copy the legacy records; no other account can import without that password. Remove that environment variable after migration if no longer needed.
 
