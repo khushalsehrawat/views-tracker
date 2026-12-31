@@ -204,6 +204,51 @@ try{
  element('confirmUserPassword').value='NewTest5678';
  await element('resetPasswordForm').onsubmit({preventDefault(){}});assert.equal(calls.length,1);assert.equal(calls[0].path,'/users/1/password');assert.equal(calls[0].method,'POST');assert.equal(element('resetPasswordPanel').open,false);assert.equal(element('newUserPassword').value,'');assert.match(messages[0],/Password changed/);
  const js=await readFile('public/app.js','utf8');
+ // Two tabs start from the same saved revision. One saves a checkbox and a
+ // video view update; the other saves a note. Reproduce the actual 409, then
+ // exercise the production browser save loop against the running Express API.
+ const start=await (await call('/api/state','GET',undefined,resetSession)).json();
+ const day='2026-12-31',entry={channel:'Keep me',date:day,made:true,uploaded:true,note:'Keep this note'};
+ const nextRemote={...start.data,records:start.data.records.map(r=>({...r,views:907})),channelDailyTasks:[{...entry,uploaded:false}]};
+ const noteEdit={...start.data,channelDailyTasks:[{...entry,note:'New note from second tab'}]};
+ assert.equal((await call('/api/state','PUT',{revision:start.revision,data:nextRemote},resetSession)).status,200);
+ assert.equal((await call('/api/state','PUT',{revision:start.revision,data:noteEdit},resetSession)).status,409);
+ const saveElements=new Map(),httpStatuses=[];
+ const saveContext=vm.createContext({
+  $:id=>{if(!saveElements.has(id))saveElements.set(id,{});return saveElements.get(id)},
+  fold:s=>String(s).trim().toLowerCase(),projectPublication:r=>r,render(){},
+  fetch:async(path,opts)=>{const response=await call(path,opts.method||'GET',opts.body?JSON.parse(opts.body):undefined,resetSession,url,opts.headers['X-Ledger-Account']);httpStatuses.push(response.status);return response}
+ });
+ vm.runInContext("let records=[],channels=[],channelTags=[],tasks=[],dailyTasks=[],channelDailyTasks=[],lastRefresh=null,lastRun=null,active=null,accountEmail='first@example.com';"+js.slice(js.indexOf('let revision=0,'),js.indexOf("window.addEventListener('beforeunload'"))+js.slice(js.indexOf('function channelDayKey('),js.indexOf('function channelChecklistRows(')),saveContext);
+ saveContext.start=start;saveContext.noteEdit=noteEdit;
+ vm.runInContext('applyState(start);cloudReady=true;channelDailyTasks=noteEdit.channelDailyTasks;pending=cloneState(snapshot())',saveContext);
+ await saveContext.flush();
+ assert.deepEqual(httpStatuses,[409,200,200]);
+ assert.equal(saveElements.get('cloudStatus').textContent,'Saved to database');
+ assert.equal(vm.runInContext('pending===null&&!saving&&!conflict',saveContext),true);
+ const afterMerge=await (await call('/api/state','GET',undefined,resetSession)).json();
+ assert.equal(afterMerge.data.records[0].views,907);
+ assert.deepEqual(afterMerge.data.channelDailyTasks,[{...entry,uploaded:false,note:'New note from second tab'}]);
+ for(const field of ['channels','channelTags','tasks','dailyTasks','lastRefresh','lastRun'])assert.deepEqual(afterMerge.data[field],start.data[field]);
+ // Clearing an existing note and checking a different date independently
+ // must persist too, even when a competing tab saves during the request.
+ const anotherDay={channel:'Keep me',date:'2026-12-30',made:true,uploaded:false};
+ assert.equal((await call('/api/state','PUT',{revision:afterMerge.revision,data:{...afterMerge.data,channelDailyTasks:[...afterMerge.data.channelDailyTasks,anotherDay]}},resetSession)).status,200);
+ vm.runInContext("channelDailyTasks=channelDailyTasks.map(({note,...d})=>d);pending=cloneState(snapshot())",saveContext);
+ await saveContext.flush();
+ const afterClear=await (await call('/api/state','GET',undefined,resetSession)).json();
+ assert.deepEqual(afterClear.data.channelDailyTasks,[anotherDay,{channel:'Keep me',date:day,made:true,uploaded:false}]);
+ // Same-field conflicting notes are never silently overwritten.
+ const competing={...afterClear.data,channelDailyTasks:afterClear.data.channelDailyTasks.map(d=>d.date===day?{...d,note:'Remote note'}:d)};
+ assert.equal((await call('/api/state','PUT',{revision:afterClear.revision,data:competing},resetSession)).status,200);
+ vm.runInContext("channelDailyTasks=channelDailyTasks.map(d=>d.date==='2026-12-31'?{...d,note:'Local draft'}:d);pending=cloneState(snapshot())",saveContext);
+ await saveContext.flush();
+ assert.equal(vm.runInContext('conflict&&pending.channelDailyTasks.some(d=>d.note==="Local draft")',saveContext),true);
+ assert.equal(saveElements.get('cloudActions').hidden,false);
+ assert.deepEqual((await (await call('/api/state','GET',undefined,resetSession)).json()).data.channelDailyTasks,competing.channelDailyTasks);
+ // A deleted channel cannot be restored by a stale checklist edit.
+ assert.throws(()=>saveContext.mergeWorkspaceChanges(afterClear.data,competing,{...afterClear.data,channels:[],records:[],channelTags:[],channelDailyTasks:[]}),/removed/);
+ console.log('PASS: reproduced Daily Tasks 409; field-level note/checkbox recovery, reload persistence, note clearing, unchanged workspace preservation, same-note and deleted-channel protection.');
  const dayHelper=js.slice(js.indexOf('function dailyMonthRows('),js.indexOf('function dailyToggle('));
  const dayContext=vm.createContext({Date,Map,dateKey:d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')});vm.runInContext(dayHelper,dayContext);
  const dayRows=dayContext.dailyMonthRows(2026,11,[{date:'2026-12-01',made:true,uploaded:true},{date:'2026-12-02',made:true,uploaded:false}], '2026-12-03');

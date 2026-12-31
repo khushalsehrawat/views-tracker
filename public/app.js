@@ -27,30 +27,89 @@ function matchesTag(tags,key){return !key||(tags||[]).some(t=>fold(t)===key)}
 for(const r of records){if(!channels.some(c=>fold(c)===fold(r.channel)))channels.push(r.channel);if(!r.timeSource)r.timeSource='recorded'}
 channels=channels.filter((x,i,a)=>typeof x==='string'&&x.trim()&&a.findIndex(c=>fold(c)===fold(x))===i);
 let accountEmail=null;
-let revision=0,cloudReady=false,saving=false,pending=null,conflict=false;
+let revision=0,cloudReady=false,saving=false,pending=null,conflict=false,savedBase=null;
 function snapshot(){return {records,channels,channelTags,tasks,dailyTasks,channelDailyTasks,lastRefresh,lastRun}}
+function cloneState(data){return JSON.parse(JSON.stringify(data))}
+function normalizeWorkspace(data){
+ return {records:(data.records||[]).map(projectPublication),channels:data.channels||[],channelTags:data.channelTags||[],tasks:data.tasks||[],dailyTasks:data.dailyTasks||[],channelDailyTasks:data.channelDailyTasks||[],lastRefresh:data.lastRefresh||null,lastRun:data.lastRun||null};
+}
 function applyState(obj){
- revision=obj.revision;records=(obj.data.records||[]).map(projectPublication);channels=obj.data.channels||[];channelTags=obj.data.channelTags||[];tasks=obj.data.tasks||[];dailyTasks=obj.data.dailyTasks||[];channelDailyTasks=obj.data.channelDailyTasks||[];lastRefresh=obj.data.lastRefresh||null;lastRun=obj.data.lastRun||null;
+ const data=normalizeWorkspace(obj.data);
+ revision=obj.revision;({records,channels,channelTags,tasks,dailyTasks,channelDailyTasks,lastRefresh,lastRun}=data);savedBase=cloneState(snapshot());
  if(active&&!channels.some(name=>fold(name)===fold(active))){active=null;$('homeView').hidden=false;$('dailyTasksView').hidden=true;$('channelView').hidden=true;for(const button of document.querySelectorAll('#workspaceNav button'))button.classList.toggle('nav-active',button.dataset.section==='homeView')}
 }
+// Keep optimistic locking. Only combine changes that are independent; never
+// replace another tab's edits with an older full-workspace snapshot.
+function sameStateValue(a,b){
+ if(a===b)return true;
+ if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+ const ak=Object.keys(a),bk=Object.keys(b);
+ return ak.length===bk.length&&ak.every(k=>Object.hasOwn(b,k)&&sameStateValue(a[k],b[k]));
+}
+function mergeWorkspaceChanges(base,local,remote){
+ const choose=(before,mine,theirs,label)=>{
+  if(sameStateValue(mine,before))return theirs;
+  if(sameStateValue(theirs,before)||sameStateValue(mine,theirs))return mine;
+  throw Error('Both tabs changed '+label+'.');
+ };
+ const merged={};
+ for(const field of ['records','channels','channelTags','tasks','dailyTasks','lastRefresh','lastRun']){
+  merged[field]=choose(base[field],local[field],remote[field],field);
+ }
+ const index=data=>new Map(data.channelDailyTasks.map(item=>[channelDayKey(item.channel,item.date),item]));
+ const b=index(base),l=index(local),r=index(remote),names=new Map(merged.channels.map(name=>[fold(name),name]));
+ const fields=['made','uploaded','note'],values=item=>({made:item?.made===true,uploaded:item?.uploaded===true,note:item?.note||''});
+ merged.channelDailyTasks=[];
+ for(const key of new Set([...b.keys(),...l.keys(),...r.keys()])){
+  const [name,date]=JSON.parse(key),channel=names.get(name),before=values(b.get(key)),mine=values(l.get(key)),theirs=values(r.get(key));
+  if(!channel){
+   // A channel deleted elsewhere must not be resurrected by old checklist data.
+   if((l.has(key)&&!sameStateValue(mine,before))||(r.has(key)&&!sameStateValue(theirs,before)))throw Error('A channel was removed while its checklist was edited.');
+   continue;
+  }
+  const item={channel,date};
+  for(const field of fields)item[field]=choose(before[field],mine[field],theirs[field],channel+' · '+date+' · '+field);
+  if(!item.note)delete item.note;
+  if(item.made||item.uploaded||item.note)merged.channelDailyTasks.push(item);
+ }
+ if(merged.channelDailyTasks.length>10000)throw Error('The merged channel checklist exceeds its size limit.');
+ return cloneState(merged);
+}
 
-function status(label,notice=''){let el=$('cloudStatus');el.textContent=label;let n=$('cloudNotice');n.textContent=notice;n.hidden=!notice}
+function status(label,notice=''){let el=$('cloudStatus');el.textContent=label;let n=$('cloudNotice');n.textContent=notice;n.hidden=!notice;$('cloudActions').hidden=!notice||!pending;$('retrySave').hidden=true}
+function pauseConflict(message){
+ conflict=true;pending=cloneState(snapshot());
+ status('Save conflict',message+' Download a backup or copy your unsaved edits before reloading. Your existing database data has not been overwritten.');
+}
 async function flush(){
  if(saving||!pending||!cloudReady||conflict)return;
- saving=true;
+ saving=true;let retries=0;
  while(pending&&!conflict){
   const data=pending;pending=null;status('Saving to database…');
-  try{const res=await fetch('/api/state',{method:'PUT',headers:{'Content-Type':'application/json','X-Ledger-Account':accountEmail},body:JSON.stringify({revision,data}),cache:'no-store'});
-   if(res.status===401){pending=JSON.parse(JSON.stringify(snapshot()));cloudReady=false;status('Session expired','Download a backup before reloading and signing in again.');break}
-   if(res.status===409){conflict=true;pending=JSON.parse(JSON.stringify(snapshot()));status('Save conflict','Another device changed your records. Download a backup of this tab, reload, and import it if needed.');break}
+  try{
+   const res=await fetch('/api/state',{method:'PUT',headers:{'Content-Type':'application/json','X-Ledger-Account':accountEmail},body:JSON.stringify({revision,data}),cache:'no-store'});
+   if(res.status===401){pending=cloneState(snapshot());cloudReady=false;status('Session expired','Download a backup before reloading and signing in again.');break}
+   if(res.status===409){
+    if(++retries>3){pending=cloneState(snapshot());status('Not saved','The workspace is changing on another device. Retry saving in a moment.');$('retrySave').hidden=false;break}
+    const latestRes=await fetch('/api/state',{headers:{'X-Ledger-Account':accountEmail},cache:'no-store'});
+    if(latestRes.status===401||latestRes.status===409){pending=cloneState(snapshot());cloudReady=false;status('Session changed','Download a backup before reloading and signing in again.');break}
+    if(!latestRes.ok)throw Error('Could not load latest state');
+    const latest=await latestRes.json(),remote=normalizeWorkspace(latest.data);
+    let merged;
+    try{if(!savedBase)throw Error('No saved baseline is available.');merged=mergeWorkspaceChanges(savedBase,cloneState(snapshot()),remote)}
+    catch(e){pauseConflict(e.message);break}
+    applyState({revision:latest.revision,data:merged});savedBase=cloneState(remote);
+    pending=cloneState(snapshot());render();continue;
+   }
    if(!res.ok)throw Error('Save failed');
-   const json=await res.json();revision=json.revision;status('Saved to database');$('retrySave').hidden=true;
-  }catch{pending=JSON.parse(JSON.stringify(snapshot()));status('Not saved','Database connection failed. Click Retry database save, or download a backup before closing.');$('retrySave').hidden=false;break}
+   const json=await res.json();revision=json.revision;savedBase=cloneState(data);retries=0;status('Saved to database');
+  }catch{pending=cloneState(snapshot());status('Not saved','Database save could not be confirmed. Click Retry database save, or download a backup before closing.');$('retrySave').hidden=false;break}
  }
  saving=false;
 }
-function persist(){if(!cloudReady)return false;pending=JSON.parse(JSON.stringify(snapshot()));flush();return true}
+function persist(){if(!cloudReady)return false;pending=cloneState(snapshot());flush();return true}
 $('retrySave').onclick=()=>flush();
+$('cloudBackupBtn').onclick=()=>backupRecords();
 window.addEventListener('beforeunload',event=>{if(saving||pending){event.preventDefault();event.returnValue=''}});
 async function loadCloud(){
  try{const res=await fetch('/api/state',{cache:'no-store',headers:{'X-Ledger-Account':accountEmail}});if(!res.ok)throw Error();const obj=await res.json();applyState(obj);cloudReady=true;$('trackerMain').hidden=false;$('workspaceNav').hidden=false;status('Saved to database');setRefresh();render();$('activityScroll').scrollLeft=$('activityScroll').scrollWidth}
@@ -357,7 +416,7 @@ function closeChannelNote(){
 }
 function openChannelNote(row){
  if(!canEditTask()||row.date>dateKey())return;
- editingChannelNote={channel:row.channel,date:row.date};
+ editingChannelNote={channel:row.channel,date:row.date,originalNote:row.note||''};
  $('dailyNoteContext').textContent=row.channel+' · '+dateText(row.date);
  $('dailyNoteInput').value=row.note||'';$('dailyNoteEditor').hidden=false;
  $('dailyNoteInput').focus();$('dailyNoteEditor').scrollIntoView({block:'nearest',behavior:'smooth'});
@@ -367,12 +426,13 @@ function saveChannelNote(){
  const note=$('dailyNoteInput').value.trim();
  if(note.length>250){toast('Use 250 characters or fewer.',true);return}
  const key=channelDayKey(target.channel,target.date),old=channelDailyTasks.find(d=>channelDayKey(d.channel,d.date)===key);
+ if((old?.note||'')!==target.originalNote){toast('This note changed while the editor was open. Copy your text, then reopen the note to review the latest version.',true);return}
  if(!old&&note&&channelDailyTasks.length>=10000){toast('Channel checklist limit reached.',true);return}
- const next=old?{...old}:{...target,made:false,uploaded:false};
+ const next=old?{...old}:{channel:target.channel,date:target.date,made:false,uploaded:false};
  if(note)next.note=note;else delete next.note;
  channelDailyTasks=channelDailyTasks.filter(d=>channelDayKey(d.channel,d.date)!==key);
  if(next.made||next.uploaded||next.note)channelDailyTasks.push(next);
- closeChannelNote();persist();renderDailyTasks();toast(note?'Note saved.':'Note removed.');
+ closeChannelNote();persist();renderDailyTasks();toast(note?'Note updated.':'Note cleared.');
 }
 function channelNoteButton(row,compact=false){
  const button=make('button','channel-note-button'+(compact?' compact-note':''),row.note||'＋ Add note');
