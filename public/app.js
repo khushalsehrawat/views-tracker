@@ -95,9 +95,9 @@ function importBackup(data){
  if(data.channelDailyTasks!==undefined){
   if(!Array.isArray(data.channelDailyTasks)||data.channelDailyTasks.length>10000)throw Error('Invalid channel checklist');
   for(const item of data.channelDailyTasks){
-   if(!validDailyEntry(item)||typeof item.channel!=='string')throw Error('Invalid channel checklist entry');
+   if(!validDailyEntry(item)||typeof item.channel!=='string'||(item.note!==undefined&&(typeof item.note!=='string'||item.note.length>250)))throw Error('Invalid channel checklist entry');
    const channel=names.find(n=>fold(n)===fold(item.channel));if(!channel)throw Error('Checklist channel does not exist');
-   const key=channelDayKey(channel,item.date);if(!mergedChannelDaily.has(key)&&(item.made||item.uploaded))mergedChannelDaily.set(key,{channel,date:item.date,made:item.made,uploaded:item.uploaded});
+   const key=channelDayKey(channel,item.date),note=(item.note||'').trim(),existing=mergedChannelDaily.get(key);if(!existing&&(item.made||item.uploaded||note))mergedChannelDaily.set(key,{channel,date:item.date,made:item.made,uploaded:item.uploaded,...(note?{note}:{})});else if(existing&&note&&!existing.note)mergedChannelDaily.set(key,{...existing,note});
   }
  }
  if(mergedChannelDaily.size>10000)throw Error('Channel checklist exceeds size limit');
@@ -121,7 +121,7 @@ const icons={edit:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 function avatar(name){let words=name.trim().split(/\s+/);return (words.length>1?words[0][0]+words[1][0]:name.slice(0,2)).toUpperCase()}
 function setRefresh(text='Refresh all views'){for(const b of document.querySelectorAll('.refresh')){b.disabled=refreshing||reloading||deleting;b.innerHTML=refreshIcon+'<span></span>';b.lastElementChild.textContent=text;if(refreshing||reloading)b.firstElementChild.classList.add('spinner')}}
 function channelRecords(name){return records.filter(r=>fold(r.channel)===fold(name))}
-function showHome(){active=null;$('dailyTasksView').hidden=true;for(const button of document.querySelectorAll('#workspaceNav button'))button.classList.toggle('nav-active',button.dataset.section==='homeView');$('homeView').hidden=false;$('channelView').hidden=true;render();$('activityScroll').scrollLeft=$('activityScroll').scrollWidth;window.scrollTo(0,0)}
+function showHome(){closeChannelNote();active=null;$('dailyTasksView').hidden=true;for(const button of document.querySelectorAll('#workspaceNav button'))button.classList.toggle('nav-active',button.dataset.section==='homeView');$('homeView').hidden=false;$('channelView').hidden=true;render();$('activityScroll').scrollLeft=$('activityScroll').scrollWidth;window.scrollTo(0,0)}
 function openChannel(name){active=name;$('dailyTasksView').hidden=true;for(const button of document.querySelectorAll('#workspaceNav button'))button.classList.toggle('nav-active',button.dataset.section==='channelsSection');$('homeView').hidden=true;$('channelView').hidden=false;$('search').value='';$('dateFilter').value='all';$('customDate').hidden=true;$('videoError').hidden=true;$('videoUrl').value='';$('videoTagInput').value='';$('videoTagFilter').value='';$('selectedName').textContent=name;$('selectedAvatar').textContent=avatar(name);render();window.scrollTo(0,0)}
 let activityDate=null;
 function dailyEntries(data,days,now=new Date()){
@@ -330,7 +330,7 @@ function channelChecklistRows(names,dates,items,today){
  const indexed=new Map(items.map(item=>[channelDayKey(item.channel,item.date),item]));
  return names.map(channel=>({channel,days:dates.map(date=>{
   const record=indexed.get(channelDayKey(channel,date))||{},future=date>today,past=date<today,made=record.made===true,uploaded=record.uploaded===true;
-  return {channel,date,future,past,made,uploaded,status:future?'Upcoming':made&&uploaded?'Complete':past?'Missed':made||uploaded?'In progress':'Pending'};
+  return {channel,date,future,past,made,uploaded,note:record.note||'',status:future?'Upcoming':made&&uploaded?'Complete':past?'Missed':made||uploaded?'In progress':'Pending'};
  })}));
 }
 function channelCheck(row,field,compact=false){
@@ -344,12 +344,41 @@ function channelCheck(row,field,compact=false){
   if(!canEditTask()||row.date>dateKey())return;
   const key=channelDayKey(row.channel,row.date),old=channelDailyTasks.find(d=>channelDayKey(d.channel,d.date)===key)||{channel:row.channel,date:row.date,made:false,uploaded:false};
   const next={...old,[field]:!old[field]};
-  if(!old.made&&!old.uploaded&&channelDailyTasks.length>=10000){toast('Channel checklist limit reached.',true);return}
+  if(!old.made&&!old.uploaded&&!old.note&&channelDailyTasks.length>=10000){toast('Channel checklist limit reached.',true);return}
   channelDailyTasks=channelDailyTasks.filter(d=>channelDayKey(d.channel,d.date)!==key);
-  if(next.made||next.uploaded)channelDailyTasks.push(next);
+  if(next.made||next.uploaded||next.note)channelDailyTasks.push(next);
   persist();renderDailyTasks();$(button.id)?.focus({preventScroll:true});
  };
  return button;
+}
+let editingChannelNote=null;
+function closeChannelNote(){
+ editingChannelNote=null;$('dailyNoteEditor').hidden=true;$('dailyNoteInput').value='';
+}
+function openChannelNote(row){
+ if(!canEditTask()||row.date>dateKey())return;
+ editingChannelNote={channel:row.channel,date:row.date};
+ $('dailyNoteContext').textContent=row.channel+' · '+dateText(row.date);
+ $('dailyNoteInput').value=row.note||'';$('dailyNoteEditor').hidden=false;
+ $('dailyNoteInput').focus();$('dailyNoteEditor').scrollIntoView({block:'nearest',behavior:'smooth'});
+}
+function saveChannelNote(){
+ const target=editingChannelNote;if(!target||!canEditTask()||target.date>dateKey()||!channels.some(c=>fold(c)===fold(target.channel)))return;
+ const note=$('dailyNoteInput').value.trim();
+ if(note.length>250){toast('Use 250 characters or fewer.',true);return}
+ const key=channelDayKey(target.channel,target.date),old=channelDailyTasks.find(d=>channelDayKey(d.channel,d.date)===key);
+ if(!old&&note&&channelDailyTasks.length>=10000){toast('Channel checklist limit reached.',true);return}
+ const next=old?{...old}:{...target,made:false,uploaded:false};
+ if(note)next.note=note;else delete next.note;
+ channelDailyTasks=channelDailyTasks.filter(d=>channelDayKey(d.channel,d.date)!==key);
+ if(next.made||next.uploaded||next.note)channelDailyTasks.push(next);
+ closeChannelNote();persist();renderDailyTasks();toast(note?'Note saved.':'Note removed.');
+}
+function channelNoteButton(row,compact=false){
+ const button=make('button','channel-note-button'+(compact?' compact-note':''),row.note||'＋ Add note');
+ button.type='button';button.disabled=row.future;button.title=row.note?'Edit note':'Add note';
+ button.setAttribute('aria-label',(row.note?'Edit note':'Add note')+' · '+row.channel+' · '+row.date);
+ button.onclick=()=>openChannelNote(row);return button;
 }
 function publicationCell(list,compact=false){
  const wrap=make('div','checklist-publications');
@@ -390,7 +419,7 @@ function renderDailyTasks(){
  const head=$('dailyTaskHead'),body=$('dailyTaskRows');head.replaceChildren();body.replaceChildren();
  scroller.classList.toggle('monthly-channel-scroll',dailyMode==='month');
  const first=make('th','daily-channel-name','Channel');first.scope='col';head.append(first);
- if(dailyMode==='day')for(const label of ['Video made','Uploaded','Publication times & views','Status']){const th=make('th','',label);th.scope='col';head.append(th)}
+ if(dailyMode==='day')for(const label of ['Video made','Uploaded','Publication times & views','Status','Note']){const th=make('th','',label);th.scope='col';head.append(th)}
  else for(const date of dates){const th=make('th',date===today?'daily-today':'');th.scope='col';th.append(make('strong','',dateText(date)),make('small','monthly-weekday',new Intl.DateTimeFormat('en-IN',{weekday:'short'}).format(new Date(date+'T12:00:00'))));head.append(th)}
  for(const item of rows){
   const tr=make('tr'),name=make('th','daily-channel-name',item.channel);name.scope='row';tr.append(name);
@@ -399,12 +428,12 @@ function renderDailyTasks(){
    if(dailyMode==='day'){
     for(const field of ['made','uploaded']){const cell=make('td');cell.append(channelCheck(row,field));tr.append(cell)}
     const data=make('td');data.append(publicationCell(list));tr.append(data);
-    const status=make('td');status.append(make('span','daily-day-status '+row.status.toLowerCase().replaceAll(' ','-'),row.status));tr.append(status)
+    const status=make('td');status.append(make('span','daily-day-status '+row.status.toLowerCase().replaceAll(' ','-'),row.status));tr.append(status);const noteCell=make('td','channel-note-cell');noteCell.append(channelNoteButton(row));tr.append(noteCell)
    }else{
     const cell=make('td','monthly-day-cell'+(row.date===today?' daily-today':'')+(row.future?' daily-upcoming':''));
     const marks=make('div','monthly-marks');
     for(const [field,label] of [['made','Made'],['uploaded','Upload']]){const mark=make('div','monthly-mark');mark.append(make('small','',label),channelCheck(row,field,true));marks.append(mark)}
-    cell.append(marks,publicationCell(list,true));tr.append(cell)
+    cell.append(marks,publicationCell(list,true),channelNoteButton(row,true));tr.append(cell)
    }
   }
   body.append(tr)
@@ -413,6 +442,7 @@ function renderDailyTasks(){
  $('dailyTaskNote').textContent='Unchecked past tasks become crosses after midnight in your local time. Future dates are locked. Views are latest saved totals; * indicates a manually recorded time. Refresh manually to update video data.';
  renderLegacyChecklist(today);
 }
+$('dailyNoteForm').onsubmit=event=>{event.preventDefault();saveChannelNote()};$('dailyNoteCancel').onclick=closeChannelNote;
 function selectDailyDate(date){dailySelected=date;dailyMonth=new Date(date+'T12:00:00');dailyMonth.setDate(1)}
 function showDailyTasks(){
  if(!cloudReady)return;active=null;$('homeView').hidden=true;$('channelView').hidden=true;$('dailyTasksView').hidden=false;

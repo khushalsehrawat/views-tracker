@@ -51,3 +51,5 @@ With YOUTUBE_API_KEY configured, the official public video publication timestamp
 
 ### Channel daily / monthly checklist
 The Daily tasks page now starts in Daily mode, listing channels vertically with independent Video made and Uploaded checks, publication times and saved views. Monthly mode lists channels vertically and every date of the selected month horizontally, with both checks and linked video times/views per cell. Crosses are derived for unchecked past dates, future checks are disabled, and manual refresh is unchanged. The new per-channel entries are stored in the account state and backup, separately from the prior generic checklist, which remains under Previous general checklist without copying its marks to unrelated channels. Deleting a tracked channel removes only that channel’s new checklist entries.
+
+Daily channel entries also support an optional 250-character plain-text note, editable in both Daily and Monthly views. A note can be saved independently of the completion ticks; it remains in private account storage and backups until removed.

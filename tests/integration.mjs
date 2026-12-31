@@ -61,7 +61,7 @@ try{
  assert.equal((await (await call('/api/state','GET',undefined,b)).json()).data.records.length,0);
  const saved=await (await call('/api/state','GET',undefined,a)).json();assert.equal(saved.revision,1);assert.equal(saved.data.records[0].views,400);assert.equal(saved.data.records[0].publishedAt,'2026-12-30T08:30:00.000Z');
  assert.deepEqual(saved.data.channelTags,[]);assert.deepEqual(saved.data.tasks,[]);assert.deepEqual(saved.data.dailyTasks,[]);assert.deepEqual(saved.data.channelDailyTasks,[]);assert.deepEqual(saved.data.records[0].tags,[]);
- const tagged={...data,channelDailyTasks:[{channel:'Example',date:'2026-12-30',made:true,uploaded:false}],dailyTasks:[{date:'2026-12-30',made:true,uploaded:false},{date:'2026-12-31',made:true,uploaded:true}],tasks:[{id:'campaign-task',name:'Campaign review',link:'https://discord.com/channels/123/456',tags:['US','Comedy','High priority'],status:'doing',created:Date.now()}],channelTags:[{channel:'example',tags:['  Campaign A  ','US','campaign a']}],records:[{...data.records[0],tags:['Editor 1','Comedy','comedy']}]};
+ const tagged={...data,channelDailyTasks:[{channel:'Example',date:'2026-12-30',made:true,uploaded:false,note:'Edit the intro'},{channel:'Example',date:'2026-12-31',made:false,uploaded:false,note:'Plan next short'}],dailyTasks:[{date:'2026-12-30',made:true,uploaded:false},{date:'2026-12-31',made:true,uploaded:true}],tasks:[{id:'campaign-task',name:'Campaign review',link:'https://discord.com/channels/123/456',tags:['US','Comedy','High priority'],status:'doing',created:Date.now()}],channelTags:[{channel:'example',tags:['  Campaign A  ','US','campaign a']}],records:[{...data.records[0],tags:['Editor 1','Comedy','comedy']}]};
  const saveTagged=payload=>call('/api/state','PUT',{revision:1,data:payload},a);
  assert.equal((await saveTagged({...tagged,channelTags:[{channel:'unknown',tags:['Private']}]})).status,400);
  assert.equal((await saveTagged({...tagged,records:[{...tagged.records[0],tags:['x'.repeat(41)]}]})).status,400);
@@ -73,6 +73,7 @@ try{
  assert.equal((await saveTagged({...tagged,channelDailyTasks:[{channel:'Unknown',date:'2026-12-30',made:true,uploaded:true}]})).status,400);
  assert.equal((await saveTagged({...tagged,channelDailyTasks:[tagged.channelDailyTasks[0],{...tagged.channelDailyTasks[0],channel:'example'}]})).status,400);
  assert.equal((await saveTagged({...tagged,channelDailyTasks:[{...tagged.channelDailyTasks[0],date:'2026-02-30'}]})).status,400);
+ assert.equal((await saveTagged({...tagged,channelDailyTasks:[{...tagged.channelDailyTasks[0],note:'x'.repeat(251)}]})).status,400);
 
  assert.equal((await saveTagged({...tagged,tasks:[{...tagged.tasks[0],tags:['x'.repeat(41)]}]})).status,400);
  assert.equal((await saveTagged({...tagged,tasks:[{...tagged.tasks[0],tags:Array.from({length:13},(_,i)=>'Tag '+i)}]})).status,400);
@@ -142,7 +143,7 @@ try{
  assert.equal((await call('/api/channels','DELETE',{channel:'Old channel',revision:1},b,'https://unrelated.test')).status,403);
  const userRemoved=await (await call('/api/channels','DELETE',{channel:'Old channel',revision:1},b)).json();assert.equal(userRemoved.deletedVideos,0);assert.deepEqual(userRemoved.data.channels,[]);
  const aState=await (await call('/api/state','GET',undefined,renewed)).json();
- const keepCheck={channel:'Keep me',date:'2026-12-31',made:true,uploaded:true};
+ const keepCheck={channel:'Keep me',date:'2026-12-31',made:true,uploaded:true,note:'Keep this note'};
  const taggedKeep={...aState.data,channelDailyTasks:[...aState.data.channelDailyTasks,keepCheck],channels:['Example','Keep me'],channelTags:[...aState.data.channelTags,{channel:'Keep me',tags:['Keep']}],records:[...aState.data.records,{...aState.data.records[0],id:'keep-id',videoId:'abcdefghijL',channel:'Keep me',views:321,updated:'2026-12-30T12:00:00Z'}],lastRun:{at:'2026-12-30T12:00:00Z',delta:10,compared:1,baseline:0,refreshed:1,failed:0}};
  assert.equal((await call('/api/state','PUT',{revision:aState.revision,data:taggedKeep},renewed)).status,200);
  assert.equal((await call('/api/admin/users/1/channels','DELETE',{channel:'Example',revision:aState.revision},admin)).status,409);
@@ -215,20 +216,26 @@ try{
  assert.equal(perChannel[0].days[0].made,true);assert.equal(perChannel[0].days[0].status,'Missed');assert.equal(perChannel[1].days[0].made,false);assert.equal(perChannel[1].days[1].status,'Pending');assert.equal(perChannel[0].days[2].status,'Upcoming');
  // Exercise the actual Daily/Monthly rendering and toggle handler with a small DOM fixture.
  const controlNodes=new Map();
- function el(tag='div',cls='',txt=''){return {tag,cls,textContent:String(txt??''),children:[],classList:{toggle(){}},attrs:{},scrollLeft:0,append(...nodes){this.children.push(...nodes)},replaceChildren(...nodes){this.children=nodes},setAttribute(k,v){this.attrs[k]=v},focus(){}}}
+ function el(tag='div',cls='',txt=''){return {tag,cls,textContent:String(txt??''),children:[],classList:{toggle(){}},attrs:{},scrollLeft:0,append(...nodes){this.children.push(...nodes)},replaceChildren(...nodes){this.children=nodes},setAttribute(k,v){this.attrs[k]=v},focus(){},scrollIntoView(){}}}
  const getEl=id=>{if(!controlNodes.has(id))controlNodes.set(id,el());return controlNodes.get(id)};
  const todayKey='2026-12-31';let saves=0;
  const fixtureRecords=[{channel:'Example',date:todayKey,time:'14:00',timeSource:'youtube-api',videoId:'abcdefghijk',views:789,title:'Test video'}];
  const dailyRenderContext=vm.createContext({Date,Map,Set,Number,JSON,Intl,encodeURIComponent,fold:s=>String(s).trim().toLowerCase(),$ :getEl,make:el,channels:['Example','Other'],records:fixtureRecords,dailyTasks:[],channelDailyTasks:[],dailyMonth:new Date(2026,11,1),dailyMode:'day',dailySelected:todayKey,dateKey:d=>d?[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-'):todayKey,dateText:s=>s,timeText:s=>s,formatNum:n=>String(n),canEditTask:()=>true,persist:()=>{saves++},toast(){}});
  vm.runInContext(dayHelper+js.slice(js.indexOf('function matrixGroups('),js.indexOf('function renderChannelMatrix('))+js.slice(js.indexOf('function channelDayKey('),js.indexOf('function selectDailyDate(')),dailyRenderContext);
  vm.runInContext('renderDailyTasks()',dailyRenderContext);
- assert.equal(getEl('dailyTaskHead').children.length,5);assert.equal(getEl('dailyTaskRows').children.length,2);
+ assert.equal(getEl('dailyTaskHead').children.length,6);assert.equal(getEl('dailyTaskRows').children.length,2);
  const firstCheck=getEl('dailyTaskRows').children[0].children[1].children[0];assert.equal(firstCheck.attrs['aria-pressed'],'false');firstCheck.onclick();assert.equal(saves,1);assert.equal(dailyRenderContext.channelDailyTasks[0].channel,'Example');assert.equal(dailyRenderContext.channelDailyTasks[0].made,true);
  assert.match(JSON.stringify(getEl('dailyTaskRows').children),/789 views/);
+ const noteButton=getEl('dailyTaskRows').children[1].children[5].children[0];noteButton.onclick();assert.equal(getEl('dailyNoteEditor').hidden,false);getEl('dailyNoteInput').value='Clip idea';vm.runInContext('saveChannelNote()',dailyRenderContext);
+ assert.equal(dailyRenderContext.channelDailyTasks.find(d=>d.channel==='Other').note,'Clip idea');assert.equal(dailyRenderContext.channelDailyTasks.find(d=>d.channel==='Other').made,false);
+ const otherCheck=getEl('dailyTaskRows').children[1].children[1].children[0];otherCheck.onclick();assert.equal(dailyRenderContext.channelDailyTasks.find(d=>d.channel==='Other').note,'Clip idea');
+ getEl('dailyTaskRows').children[1].children[1].children[0].onclick();assert.equal(dailyRenderContext.channelDailyTasks.find(d=>d.channel==='Other').note,'Clip idea');
+
  vm.runInContext("dailyMode='month';renderDailyTasks()",dailyRenderContext);
  assert.equal(getEl('dailyTaskHead').children.length,32);assert.equal(getEl('dailyTaskRows').children[0].children.length,32);
  assert.equal(getEl('dailyTaskRows').children[0].children[30].children[0].children[0].children[1].textContent,'×');
  assert.equal(getEl('dailyTaskRows').children[0].children[31].children[0].children[0].children[1].textContent,'✓');
+ assert.equal(getEl('dailyTaskRows').children[1].children[31].children[2].textContent,'Clip idea');
  const dailyHtml=await readFile('public/index.html','utf8');assert.match(dailyHtml,/id="dailyModeDay"/);assert.match(dailyHtml,/id="dailyModeMonth"/);assert.match(dailyHtml,/id="dailyTaskHead"/);
 
  const taskHelper=js.slice(js.indexOf('function normalizeTask('),js.indexOf('function canEditTask('));

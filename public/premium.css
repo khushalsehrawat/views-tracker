@@ -392,3 +392,15 @@ dialog::backdrop{background:#17271b65}
 .legacy-daily-panel summary{font-weight:650;cursor:pointer;color:var(--terra)}
 .legacy-daily-panel p{font-size:13px;color:var(--muted);padding:12px 0}
 @media(max-width:700px){.daily-task-heading{flex-wrap:wrap}.daily-mode{flex:1}.daily-mode .button{flex:1}.daily-month-nav h2{font-size:18px}.daily-month-nav input{width:100%}.daily-checklist-wrap{overflow-x:auto}.daily-channel-table{min-width:530px}.monthly-channel-scroll .daily-channel-name{min-width:110px;max-width:130px;width:120px}.monthly-channel-scroll .daily-channel-table td,.monthly-channel-scroll .daily-channel-table th{min-width:106px}}
+
+/* Short, editable per-channel daily notes */
+.channel-note-cell{min-width:145px;max-width:230px}
+.channel-note-button{display:block;width:100%;max-width:210px;margin:auto;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:#fffefa;color:var(--terra);font:inherit;font-size:12px;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;cursor:pointer}
+.channel-note-button:not(:disabled):hover{border-color:var(--terra)}
+.channel-note-button:disabled{opacity:.55;cursor:not-allowed}
+.compact-note{margin:8px auto 0;max-width:112px;padding:5px;font-size:10px;max-height:64px;overflow:hidden}
+.daily-note-editor{padding:15px 16px;margin:10px 0 15px;border:1px solid var(--line);border-radius:9px;background:#faf3eb}
+.daily-note-editor label{display:block;font-weight:650;font-size:13px;margin-bottom:8px}
+.daily-note-editor textarea{width:100%;min-height:65px;resize:vertical;border:1px solid var(--line);border-radius:7px;padding:10px;font:inherit;background:#fffefa;color:var(--ink)}
+.daily-note-actions{display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-top:9px}
+.daily-note-actions small{margin-right:auto;color:var(--muted)}

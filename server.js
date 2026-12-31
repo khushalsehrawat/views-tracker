@@ -300,7 +300,9 @@ function cleanChannelDailyTasks(value,channels){
   const checked=cleanDailyTasks([{date:item.date,made:item.made,uploaded:item.uploaded}]);
   const key=JSON.stringify([channel.toLowerCase(),item.date]);
   if(seen.has(key))throw Error('Duplicate channel checklist date');
-  seen.add(key);if(checked.length)result.push({channel,...checked[0]});
+  if(item.note!==undefined&&(typeof item.note!=='string'||item.note.length>250))throw Error('Checklist note must be 250 characters or fewer');
+  const note=(item.note||'').trim();
+  seen.add(key);if(checked.length||note)result.push({channel,date:item.date,made:item.made,uploaded:item.uploaded,...(note?{note}:{})});
  }
  return result.sort((a,b)=>a.date.localeCompare(b.date)||a.channel.localeCompare(b.channel));
 }
