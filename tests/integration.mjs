@@ -365,6 +365,15 @@ try{
  assert.equal(vm.runInContext("JSON.stringify(parseTags('US, us, Comedy, , Editor 1'))",tagContext),'["US","Comedy","Editor 1"]');
  assert.equal(vm.runInContext("setChannelTags('My Channel',parseTags('US, Comedy'));matchesTag(tagsForChannel('my channel'),'comedy')",tagContext),true);
  assert.throws(()=>vm.runInContext("parseTags('x'.repeat(41))",tagContext));
+ vm.runInContext(js.slice(js.indexOf('function filterChannelNames('),js.indexOf('function render(){const today=')),tagContext);
+ const names=['Comedy Clips','Studio North','Daily Stories'],channelTagEntries=[{channel:'Comedy Clips',tags:['US']}],videoTagEntries=[{channel:'Studio North',tags:['US']}];
+ const filter=(query,tag)=>JSON.parse(JSON.stringify(tagContext.filterChannelNames(names,query,tag,channelTagEntries,videoTagEntries)));
+ assert.deepEqual(filter('  comedy  ',''),['Comedy Clips']);
+ assert.deepEqual(filter('','us'),['Comedy Clips','Studio North']);
+ assert.deepEqual(filter('studio','us'),['Studio North']);
+ assert.deepEqual(filter('daily','us'),[]);
+ assert.match(dailyHtml,/id="channelSearch"/);
+
  const refreshWrapper=js.slice(js.indexOf('async function refreshFromWorkspace()'),js.indexOf('async function refreshAll()'));
  const order=[],tracker={inert:false},wrapperContext=vm.createContext({records:[{videoId:'old'}],refreshing:false,reloading:false,deleting:false,adding:false,cloudReady:true,saving:false,pending:null,conflict:false,accountEmail:'first@example.com',$:()=>tracker,setRefresh(){},toast(){},status(){},render(){},fetch:async()=>({ok:true,json:async()=>({data:{records:[{videoId:'new'}]}})}),applyState(obj){order.push('database');wrapperContext.records=obj.data.records},refreshAll:async()=>{order.push(wrapperContext.records[0].videoId)}});
  vm.runInContext(refreshWrapper,wrapperContext);await wrapperContext.refreshFromWorkspace();assert.deepEqual(order,['database','new']);assert.equal(tracker.inert,false);

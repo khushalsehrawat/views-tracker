@@ -1,6 +1,6 @@
 # Upload Ledger / Views Tracker
 
-A light blue-and-teal creator workspace for tracking YouTube channels, upload schedules and manual view refreshes. Each email/password account has its own MySQL-backed records and analytics.
+A minimal, neutral creator workspace for tracking YouTube channels, upload schedules and manual view refreshes. Each email/password account has its own MySQL-backed records and analytics.
 
 ## Deploy to Hostinger
 1. Connect the **Node.js web application** to this repository, branch `main`. Express, Node.js 22.x or newer, repository root, entry file `server.js`, npm. No frontend build step.
@@ -66,4 +66,4 @@ Click **Graph** in Channel tracker to open two on-demand line-chart modes:
 
 Existing first-day observations are retained in the account payload for data compatibility, but the first-24-hour chart is no longer displayed. No schema migration or automatic refresh is required.
 
-The public landing, workspace, line charts and administration panel share a cool blue-and-teal light palette with intentional red/green status colors.
+The public landing, workspace, line charts and administrator panel share a neutral paper-and-graphite theme with a restrained ink-plum accent. The channel list supports searching by name and filtering by tag.
