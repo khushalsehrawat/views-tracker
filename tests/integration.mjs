@@ -334,22 +334,31 @@ try{
  vm.runInContext(graphHelper,publishContext);
  const graph=publishContext.trackerGraphData([{...late,delta:370},{...sampleRecord,videoId:'unknown',views:null,updated:null,unavailable:true},{...sampleRecord,videoId:'logged',timeSource:'logged',views:999}],['2026-12-30','2026-12-31']);
  assert.equal(graph.daily[0].count,2);assert.equal(graph.daily[0].views,500);assert.equal(graph.daily[0].known,1);assert.equal(graph.daily[1].views,null);
- assert.equal(graph.first[0].points.length,2);assert.equal(graph.first[1].points.length,0);assert.equal(graph.refresh[0].delta,370);assert.equal(graph.refresh[1].delta,null);
+ assert.equal(graph.refresh[0].delta,370);assert.equal(graph.refresh[0].previous,130);assert.equal(graph.refresh[1].delta,null);assert.equal(graph.refresh[1].previous,null);
  assert.equal(taskContext.normalizeTask({id:'task',name:'Campaign',channel:' Channel ',note:' Short note ',tags:['US','Comedy'],status:'todo'}).channel,'Channel');
  assert.equal(taskContext.normalizeTask({id:'task',name:'Campaign',note:' Short note ',status:'todo'}).note,'Short note');
  assert.throws(()=>taskContext.normalizeTask({id:'task',name:'Campaign',note:'x'.repeat(251),status:'todo'}));
  // Exercise the actual graph tab click/render paths using the existing DOM fixture.
  const analyticsNodes=new Map();
- const analyticsEl=(tag='div',cls='',txt='')=>({...el(tag,cls,txt),style:{},getContext(){return null}});
+ const drawCalls=[];
+ const fakeCanvas={scale(){},beginPath(){},moveTo(x,y){drawCalls.push(['move',x,y])},lineTo(x,y){drawCalls.push(['line',x,y])},stroke(){},fillText(){},setLineDash(){},arc(){},fill(){}};
+ const analyticsEl=(tag='div',cls='',txt='')=>({...el(tag,cls,txt),style:{},clientWidth:860,getContext(){return fakeCanvas},getBoundingClientRect(){return {left:0,width:860}}});
  const analyticsGet=id=>{if(!analyticsNodes.has(id))analyticsNodes.set(id,analyticsEl());return analyticsNodes.get(id)};
  analyticsGet('matrixRange').value='7';analyticsGet('matrixAnalytics').hidden=true;
  const graphContext=vm.createContext({$:analyticsGet,make:analyticsEl,records:[{...late,delta:370}],matrixEnd:'2026-12-31',lastRun:{at:'2026-12-31T10:00:00Z'},dateKey:keyDate,dateText:s=>s,timeText:s=>s,stamp:s=>s,formatNum:n=>String(n),Date,Number,Map,Set});
  vm.runInContext(matrixHelper+metaHelper+js.slice(js.indexOf("let analyticsMode='daily'"),js.indexOf('function shiftMatrix(')),graphContext);
  analyticsGet('matrixGraphToggle').onclick();assert.equal(analyticsGet('matrixAnalytics').hidden,false);assert.match(JSON.stringify(analyticsGet('analyticsContent').children),/Views by publication day/);
- analyticsGet('analyticsFirst').onclick();assert.match(JSON.stringify(analyticsGet('analyticsContent').children),/First-day views by video/);assert.match(JSON.stringify(analyticsGet('analyticsContent').children),/130 views/);
- analyticsGet('analyticsRefresh').onclick();assert.match(JSON.stringify(analyticsGet('analyticsContent').children),/Latest saved views per video/);assert.match(JSON.stringify(analyticsGet('analyticsContent').children),/370 since refresh/);
+ assert.equal(analyticsNodes.has('analyticsFirst'),false);assert.doesNotMatch(dailyHtml,/id="analyticsFirst"/);
+ assert.ok(drawCalls.some(p=>p[0]==='line'));
+ const findNode=(node,predicate)=>predicate(node)?node:(node.children||[]).map(n=>findNode(n,predicate)).find(Boolean);
+ let dailyCanvas=findNode(analyticsGet('analyticsContent'),node=>node.tag==='canvas');
+ dailyCanvas.onclick({clientX:834});assert.match(JSON.stringify(analyticsGet('analyticsContent').children),/Videos · 2026-12-31/);
+ assert.equal(graphContext.trendBounds([{values:[-20,null,10]}]).min,-20);
+ 
+ analyticsGet('analyticsRefresh').onclick();assert.match(JSON.stringify(analyticsGet('analyticsContent').children),/Latest saved views per video/);assert.match(JSON.stringify(analyticsGet('analyticsContent').children),/370 since refresh/);assert.match(JSON.stringify(analyticsGet('analyticsContent').children),/Previous views/);
+ const changeButton=findNode(analyticsGet('analyticsContent'),node=>node.tag==='button'&&node.textContent==='View change');changeButton.onclick();assert.match(JSON.stringify(analyticsGet('analyticsContent').children),/View change per video/);assert.doesNotMatch(JSON.stringify(analyticsGet('analyticsContent').children),/Previous views/);
  analyticsGet('analyticsClose').onclick();assert.equal(analyticsGet('matrixAnalytics').hidden,true);
- console.log('PASS: campaign channel/notes/tags round-trip, bounded first 24h history and graph tab rendering, daily/refresh totals.');
+ console.log('PASS: campaign channel/notes/tags round-trip, preserved first-day history, two line-chart modes, actual canvas drawing and date selection, previous/latest totals.');
  const tagHelpers=js.slice(js.indexOf('const fold='),js.indexOf('for(const r of records)'));
  const tagContext=vm.createContext({channelTags:[],Map,Set,String,Error});
  vm.runInContext(tagHelpers,tagContext);

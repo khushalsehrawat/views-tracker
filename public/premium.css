@@ -422,14 +422,16 @@ dialog::backdrop{background:#17271b65}
 .analytics-stat strong{display:block;font-size:clamp(15px,2vw,23px);font-weight:650;margin-top:6px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .analytics-description{font-size:13px;color:var(--muted);line-height:1.5;margin-bottom:18px}
 .analytics-subhead{font-size:15px;margin:20px 0 10px}
-.analytics-list{max-height:430px;overflow:auto;border:1px solid var(--line);border-radius:8px}
-.analytics-bar-row{width:100%;display:grid;grid-template-columns:minmax(120px,1fr) minmax(60px,1.4fr) minmax(64px,auto);gap:10px;align-items:center;padding:11px 12px;border:0;border-bottom:1px solid #eee9e1;background:transparent;text-align:left;color:inherit;font:inherit}
-.analytics-bar-row:last-child{border-bottom:0}.analytics-bar-row.selected{background:#fcf0e5}button.analytics-bar-row{cursor:pointer}button.analytics-bar-row:hover{background:#f9eee5}
-.analytics-bar-label strong,.analytics-bar-label small{display:block;overflow-wrap:anywhere}.analytics-bar-label strong{font-size:13px;font-weight:650}.analytics-bar-label small{font-size:11px;color:var(--muted);margin-top:4px}
-.analytics-bar-track{height:12px;border-radius:4px;background:#f0ebe4;overflow:hidden}.analytics-bar-fill{height:100%;display:block;background:#b56548;border-radius:4px}.analytics-bar-fill.negative{background:#a24b54}
-.analytics-bar-value{font-size:13px;text-align:right;font-variant-numeric:tabular-nums;font-weight:650}
 .analytics-empty{padding:15px;background:#f8f5ef;color:var(--muted);font-size:13px;border-radius:8px}
-.analytics-line{display:block;width:100%;height:auto;max-width:100%;border:1px solid var(--line);border-radius:8px;background:white}
-.analytics-observations{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}.analytics-observations span{font-size:11px;color:#6d5241;background:#f5e9df;border-radius:4px;padding:4px 7px}
-@media(max-width:650px){.task-form{grid-template-columns:repeat(2,minmax(0,1fr))}.matrix-analytics{padding:12px}.analytics-summary{gap:5px}.analytics-stat{padding:9px}.analytics-toolbar .button{font-size:11px;padding:8px}.analytics-bar-row{grid-template-columns:minmax(100px,1fr) minmax(30px,.7fr) minmax(45px,auto);gap:6px;padding:9px 6px}.analytics-bar-label strong,.analytics-bar-value{font-size:11px}.analytics-bar-label small{font-size:10px}}
+.analytics-trend{margin:18px 0 24px}
+.trend-scroll{overflow-x:auto;border:1px solid #e8dfd5;border-radius:10px;background:#fffefa}
+.analytics-line{display:block;width:100%;min-width:570px;height:310px;cursor:crosshair;outline-offset:-3px}
+.trend-legend{display:flex;gap:18px;flex-wrap:wrap;margin:0 0 12px;color:var(--muted);font-size:12px}
+.trend-legend-item{display:inline-flex;align-items:center;gap:7px}.trend-swatch{display:inline-block;width:25px;border-top:3px solid}.trend-swatch.dashed{border-top-style:dashed}
+.trend-readout{display:flex;align-items:center;flex-wrap:wrap;gap:8px 18px;min-height:44px;padding:11px 12px;background:#faf4ee;border-radius:8px;margin-top:10px;font-size:13px}
+.trend-readout strong{color:var(--ink);overflow-wrap:anywhere}.trend-readout span{font-variant-numeric:tabular-nums;color:#8f452e;font-weight:600}.trend-readout small{color:var(--muted)}
+.trend-date-selector{margin:16px 0}.trend-date-selector label{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted)}.trend-date-selector select{width:auto}
+.trend-pager{display:flex;gap:12px;align-items:center;justify-content:flex-end;margin:12px 0;font-size:12px;color:var(--muted)}
+.analytics-data{margin-top:10px;font-size:12px;color:var(--muted);max-width:100%;overflow:auto}.analytics-data summary{cursor:pointer;font-weight:600;color:#8f452e;padding:7px 0}.analytics-data-table{width:100%;border-collapse:collapse;margin:5px 0}.analytics-data-table th,.analytics-data-table td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;overflow-wrap:anywhere}.analytics-data-table td:not(:first-child){font-variant-numeric:tabular-nums;white-space:nowrap}
+@media(max-width:650px){.task-form{grid-template-columns:repeat(2,minmax(0,1fr))}.matrix-analytics{padding:12px}.analytics-summary{gap:5px}.analytics-stat{padding:9px}.analytics-toolbar .button{font-size:11px;padding:8px}.trend-readout{font-size:11px}}
 @media(max-width:390px){.task-form{grid-template-columns:1fr}}

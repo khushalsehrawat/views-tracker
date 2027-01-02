@@ -60,9 +60,8 @@ If another tab saves first, the browser reloads the latest revision and re-appli
 ### Campaign details and Channel Tracker graphs
 Campaign tasks optionally store a channel name (choose an existing channel or enter any name), a short note of up to 250 characters and up to 12 comma-separated tags. All are searchable and saved in the existing private account payload. Existing campaigns remain valid without the optional fields.
 
-Click **Graph** in Channel tracker to open three on-demand analytics modes:
+Click **Graph** in Channel tracker to open two on-demand line-chart modes:
 - **Daily videos**: latest cumulative saved views and number of videos by publication date, with individual video breakdown on day selection.
-- **First 24 hours**: per-video first-day view observations and a 0–24-hour time-axis chart for a selected video. Only actual timestamped observations within 24 hours of a confirmed YouTube publication time are included; the most recent observation per elapsed hour is kept. Older missing observations cannot be backfilled from public view counts. Refresh manually during the first day to build the graph.
-- **Last refresh**: latest saved views and comparable changes since the previous successful count, with unavailable counts and failed refreshes identified.
+- **Last refresh**: two lines for latest and previous successful saved counts by video (publication order), or a signed view-change line. Unavailable counts are gaps rather than zero.
 
-Observations are kept with each video in the existing MySQL state payload and JSON backup. No schema migration or automatic refresh is required.
+Existing first-day observations are retained in the account payload for data compatibility, but the first-24-hour chart is no longer displayed. No schema migration or automatic refresh is required.

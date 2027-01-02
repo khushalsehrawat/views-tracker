@@ -267,88 +267,115 @@ function renderChannelMatrix(){
  $('matrixNote').textContent=(unknown?unknown+' video'+(unknown===1?' has':'s have')+' no confirmed publication date and '+(unknown===1?'is':'are')+' excluded. ':'')+'Times use '+Intl.DateTimeFormat().resolvedOptions().timeZone+'. Views are latest saved totals.';
  if(!$('matrixAnalytics').hidden)renderTrackerAnalytics();
 }
-let analyticsMode='daily',analyticsDate=null,analyticsVideo=null,analyticsRefreshMetric='views';
+let analyticsMode='daily',analyticsDate=null,analyticsRefreshMetric='views',analyticsVideoPage=0,analyticsRefreshPage=0;
 function trackerGraphData(data,dates){
  const valid=new Set(dates),videos=data.filter(r=>r.timeSource!=='logged'&&valid.has(r.date));
  const daily=dates.map(date=>{
   const list=videos.filter(r=>r.date===date),known=list.filter(r=>Number.isSafeInteger(r.views)&&r.views>=0);
   return {date,list,count:list.length,known:known.length,views:known.length?known.reduce((sum,r)=>sum+r.views,0):null};
  });
- const first=videos.map(r=>({record:r,points:firstDayObservations(r)}));
- const refresh=data.map(r=>({record:r,delta:!r.unavailable&&Number.isSafeInteger(r.delta)?r.delta:null}));
- return {daily,first,refresh};
+ const refresh=data.map(r=>{
+  const delta=!r.unavailable&&Number.isSafeInteger(r.delta)?r.delta:null;
+  const views=Number.isSafeInteger(r.views)&&r.views>=0?r.views:null;
+  return {record:r,views,delta,previous:views!==null&&delta!==null&&Number.isSafeInteger(views-delta)&&views-delta>=0?views-delta:null};
+ });
+ return {daily,refresh};
 }
 function graphMetric(label,value){const item=make('div','analytics-stat');item.append(make('span','',label),make('strong','',value));return item}
 function graphVideoLabel(r){return (r.title||r.videoId)+' · '+r.channel}
-function graphBar(title,detail,value,max,selected=false,onClick){
- const row=make(onClick?'button':'div','analytics-bar-row'+(selected?' selected':''));
- if(onClick){row.type='button';row.onclick=onClick;row.setAttribute('aria-pressed',String(selected))}
- const label=make('div','analytics-bar-label');label.append(make('strong','',title),make('small','',detail));
- const track=make('div','analytics-bar-track'),bar=make('span','analytics-bar-fill'+(value<0?' negative':''));
- if(value!==null){bar.style.width=(Math.max(0,Math.min(100,Math.abs(value)/Math.max(1,max)*100)))+'%';track.append(bar)}
- row.append(label,track,make('span','analytics-bar-value',value===null?'—':formatNum(value)));return row;
+function chronologicalVideos(a,b){return (a.date+'T'+(a.time||'')).localeCompare(b.date+'T'+(b.time||''))||(a.created||0)-(b.created||0)||String(a.videoId).localeCompare(String(b.videoId))}
+function graphNumber(n){return Number.isFinite(n)?formatNum(n):'—'}
+function graphShortDate(date){return new Intl.DateTimeFormat('en-IN',{day:'numeric',month:'short'}).format(new Date(date+'T12:00:00'))}
+function trendBounds(series){
+ const values=series.flatMap(s=>s.values).filter(Number.isFinite),rawMin=Math.min(0,...values),rawMax=Math.max(0,...values);
+ const span=rawMax-rawMin||1,base=10**Math.floor(Math.log10(span/4)),ratio=span/4/base,step=Math.max(1,(ratio<=1?1:ratio<=2?2:ratio<=5?5:10)*base);
+ const min=Math.floor(rawMin/step)*step,max=Math.max(min+step,Math.ceil(rawMax/step)*step);
+ return {min,max,step};
 }
-function graphList(container,items,title,empty){
- container.append(make('h3','analytics-subhead',title));
- if(!items.length){container.append(make('p','analytics-empty',empty));return}
- const list=make('div','analytics-list');list.append(...items);container.append(list);
+// A responsive numerical line plot with real points only. Missing counts
+// break the line rather than implying zero or an interpolated observation.
+function drawTrendChart(canvas,points,series,index){
+ const width=Math.max(570,canvas.clientWidth||860),height=310,dpr=Math.min(2,typeof devicePixelRatio==='number'?devicePixelRatio:1);
+ canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr);
+ const ctx=canvas.getContext('2d');if(!ctx)return null;
+ ctx.scale(dpr,dpr);
+ const {min,max,step}=trendBounds(series),left=80,right=width-26,top=22,bottom=height-42;
+ const x=i=>points.length===1?(left+right)/2:left+i/Math.max(1,points.length-1)*(right-left),y=v=>bottom-(v-min)/(max-min)*(bottom-top);
+ ctx.font='11px system-ui';ctx.textAlign='right';ctx.textBaseline='middle';ctx.fillStyle='#70675e';ctx.lineWidth=1;
+ for(let v=min;v<=max;v+=step){const py=y(v);ctx.strokeStyle=v===0?'#cfc4b8':'#ede7df';ctx.beginPath();ctx.moveTo(left,py);ctx.lineTo(right,py);ctx.stroke();ctx.fillText(new Intl.NumberFormat('en-IN',{notation:'compact',maximumFractionDigits:1}).format(v),left-10,py)}
+ ctx.textAlign='center';const every=Math.max(1,Math.ceil(points.length/Math.max(2,Math.floor((right-left)/78))));
+ for(let i=0;i<points.length;i++)if(i%every===0||i===points.length-1&&i%every>every/2){ctx.fillText(points[i].label,x(i),bottom+20)}
+ if(Number.isInteger(index)&&index>=0&&index<points.length){ctx.strokeStyle='#cfc0b1';ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(x(index),top);ctx.lineTo(x(index),bottom);ctx.stroke();ctx.setLineDash([])}
+ for(const line of series){
+  ctx.strokeStyle=line.color;ctx.fillStyle=line.color;ctx.lineWidth=2.6;ctx.lineJoin='round';ctx.lineCap='round';ctx.setLineDash(line.dashed?[5,4]:[]);ctx.beginPath();let previous=false;
+  line.values.forEach((v,i)=>{if(!Number.isFinite(v)){previous=false;return}if(previous)ctx.lineTo(x(i),y(v));else ctx.moveTo(x(i),y(v));previous=true});ctx.stroke();ctx.setLineDash([]);
+  line.values.forEach((v,i)=>{if(!Number.isFinite(v))return;ctx.beginPath();ctx.arc(x(i),y(v),i===index?5:3.2,0,Math.PI*2);ctx.fill();if(i===index){ctx.strokeStyle='#fffefa';ctx.lineWidth=1.5;ctx.stroke()}});
+ }
+ return {width,left,right};
 }
-function drawFirstDay(canvas,points,start){
- // Fixed, numerical 0–24 hour axis; only real observations are joined.
- canvas.width=860;canvas.height=270;const ctx=canvas.getContext('2d');if(!ctx)return;
- const left=70,right=835,top=18,bottom=228,max=Math.max(1,...points.map(p=>p[1]));
- const x=t=>left+(t-start)/86400000*(right-left),y=v=>bottom-v/max*(bottom-top);
- ctx.font='12px system-ui';ctx.textAlign='right';ctx.textBaseline='middle';ctx.fillStyle='#665e56';ctx.strokeStyle='#e8e0d7';ctx.lineWidth=1;
- for(let i=0;i<=4;i++){const v=max*i/4,py=y(v);ctx.beginPath();ctx.moveTo(left,py);ctx.lineTo(right,py);ctx.stroke();ctx.fillText(formatNum(Math.round(v)),left-8,py)}
- ctx.textAlign='center';for(let h=0;h<=24;h+=4){const px=left+h/24*(right-left);ctx.fillText(h+'h',px,bottom+22)}
- ctx.strokeStyle='#a44e36';ctx.lineWidth=2.5;ctx.beginPath();points.forEach((p,i)=>i?ctx.lineTo(x(p[0]),y(p[1])):ctx.moveTo(x(p[0]),y(p[1])));ctx.stroke();
- ctx.fillStyle='#a44e36';for(const p of points){ctx.beginPath();ctx.arc(x(p[0]),y(p[1]),4,0,Math.PI*2);ctx.fill()}
+function appendTrend(container,title,points,series,selected,onSelect){
+ const section=make('section','analytics-trend');section.append(make('h3','analytics-subhead',title));container.append(section);
+ if(!points.length){section.append(make('p','analytics-empty','No videos in this selection.'));return}
+ const legend=make('div','trend-legend');
+ for(const line of series){const item=make('span','trend-legend-item'),swatch=make('i','trend-swatch'+(line.dashed?' dashed':''));swatch.style.borderColor=line.color;item.append(swatch,make('span','',line.name));legend.append(item)}
+ section.append(legend);
+ const scroll=make('div','trend-scroll'),canvas=make('canvas','analytics-line');canvas.setAttribute('role','img');canvas.setAttribute('aria-label',title+' line chart. Exact values are listed below.');scroll.append(canvas);section.append(scroll);
+ const detail=make('div','trend-readout');detail.setAttribute('aria-live','polite');section.append(detail);
+ let index=Math.max(0,Math.min(points.length-1,selected??points.length-1)),geometry;
+ const update=i=>{
+  index=Math.max(0,Math.min(points.length-1,i));geometry=drawTrendChart(canvas,points,series,index);
+  detail.replaceChildren(make('strong','',points[index].detail),...series.map(line=>make('span','',line.name+': '+graphNumber(line.values[index]))));
+  if(points[index].note)detail.append(make('small','',points[index].note));
+ };
+ update(index);
+ canvas.tabIndex=0;canvas.onkeydown=event=>{if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();update(index+(event.key==='ArrowRight'?1:-1))}else if(event.key==='Enter'&&onSelect){event.preventDefault();onSelect(index)}};
+ const pointerIndex=event=>{if(!geometry)return index;const rect=canvas.getBoundingClientRect();if(!rect.width)return index;const measured=(event.clientX-rect.left)/rect.width*geometry.width;return Math.round((measured-geometry.left)/(geometry.right-geometry.left)*(points.length-1))};
+ canvas.onpointermove=event=>{if(event.pointerType==='mouse')update(pointerIndex(event))};canvas.onclick=event=>{update(pointerIndex(event));if(onSelect)onSelect(index)};
+ const data=make('details','analytics-data');data.append(make('summary','','View exact values'));
+ const table=make('table','analytics-data-table'),header=make('thead'),heading=make('tr');heading.append(make('th','','Date / video'),...series.map(line=>make('th','',line.name)));header.append(heading);table.append(header);
+ const body=make('tbody');points.forEach((point,i)=>{const row=make('tr');row.append(make('td','',point.detail),...series.map(line=>make('td','',graphNumber(line.values[i]))));body.append(row)});table.append(body);data.append(table);section.append(data);
+}
+function chartPager(content,total,page,onPage){
+ const size=30,last=Math.max(1,Math.ceil(total/size));page=Math.max(0,Math.min(last-1,page));
+ if(last>1){
+  const row=make('div','trend-pager'),prev=make('button','button','Previous'),next=make('button','button','Next');prev.type=next.type='button';prev.disabled=page===0;next.disabled=page===last-1;prev.onclick=()=>onPage(page-1);next.onclick=()=>onPage(page+1);row.append(prev,make('span','',String(page*size+1)+'–'+Math.min(total,(page+1)*size)+' of '+total+' videos'),next);content.append(row)
+ }
+ return {offset:page*size,end:(page+1)*size};
 }
 function renderTrackerAnalytics(){
  const dates=matrixDates(matrixEnd,Number($('matrixRange').value)||7),data=trackerGraphData(records,dates),summary=$('analyticsSummary'),content=$('analyticsContent'),desc=$('analyticsDescription');
  summary.replaceChildren();content.replaceChildren();
- for(const [id,mode] of [['analyticsDaily','daily'],['analyticsFirst','first'],['analyticsRefresh','refresh']]){$(id).classList.toggle('active',analyticsMode===mode);$(id).setAttribute('aria-pressed',String(analyticsMode===mode))}
+ for(const [id,mode] of [['analyticsDaily','daily'],['analyticsRefresh','refresh']]){$(id).classList.toggle('active',analyticsMode===mode);$(id).setAttribute('aria-pressed',String(analyticsMode===mode))}
  if(analyticsMode==='daily'){
   const all=data.daily.flatMap(d=>d.list),known=all.filter(r=>Number.isSafeInteger(r.views)&&r.views>=0);
   summary.append(graphMetric('Published videos',formatNum(all.length)),graphMetric('Latest saved views',known.length?formatNum(known.reduce((n,r)=>n+r.views,0)):'—'),graphMetric('View coverage',known.length+' / '+all.length));
-  desc.textContent='Videos grouped by publication date · '+dateText(dates[0])+' – '+dateText(dates.at(-1))+'. Counts are cumulative saved views, not views earned on that date.';
-  if(!dates.includes(analyticsDate))analyticsDate=data.daily.findLast(d=>d.count)?.date||dates.at(-1);
-  const max=Math.max(1,...data.daily.map(d=>d.views||0));
-  graphList(content,data.daily.map(d=>graphBar(dateText(d.date),d.count+' video'+(d.count===1?'':'s')+' · '+d.known+' with views',d.count?d.views:0,max,analyticsDate===d.date,()=>{analyticsDate=d.date;renderTrackerAnalytics()})),'Views by publication day','No dates available.');
-  const day=data.daily.find(d=>d.date===analyticsDate),list=(day?.list||[]).slice().sort((a,b)=>(b.views??-1)-(a.views??-1)),top=Math.max(1,...list.map(r=>r.views||0));
-  graphList(content,list.map(r=>graphBar(graphVideoLabel(r),r.time?timeText(r.time):'Time unavailable',Number.isSafeInteger(r.views)?r.views:null,top)),'Videos · '+dateText(analyticsDate),'No videos on this date.');
- }else if(analyticsMode==='first'){
-  const observed=data.first.filter(d=>d.points.length),top=Math.max(1,...observed.map(d=>d.points.at(-1)[1]));
-  summary.append(graphMetric('Videos in period',data.first.length),graphMetric('First-day observations',observed.reduce((n,d)=>n+d.points.length,0)),graphMetric('Videos with data',observed.length+' / '+data.first.length));
-  desc.textContent='Only real observations within 24 hours of confirmed publication. Add a video and manually refresh during that window. Previously unrecorded history cannot be recovered.';
-  if(!data.first.some(d=>d.record.videoId===analyticsVideo))analyticsVideo=observed[0]?.record.videoId||data.first[0]?.record.videoId||null;
-  graphList(content,data.first.map(d=>graphBar(graphVideoLabel(d.record),d.points.length?'Last observation at '+((d.points.at(-1)[0]-Date.parse(d.record.publishedAt))/3600000).toFixed(1)+'h':'No first-day observation',d.points.at(-1)?.[1]??null,top,analyticsVideo===d.record.videoId,()=>{analyticsVideo=d.record.videoId;renderTrackerAnalytics()})),'First-day views by video','No videos in this publication period.');
-  const chosen=data.first.find(d=>d.record.videoId===analyticsVideo);
-  if(chosen){
-   content.append(make('h3','analytics-subhead',graphVideoLabel(chosen.record)));
-   if(!chosen.points.length)content.append(make('p','analytics-empty','No recorded views in this video’s first 24 hours.'));
-   else{const canvas=make('canvas','analytics-line');canvas.setAttribute('role','img');canvas.setAttribute('aria-label','Recorded cumulative views during the first 24 hours');content.append(canvas);const start=Date.parse(chosen.record.publishedAt);drawFirstDay(canvas,chosen.points,start);const observations=make('div','analytics-observations');for(const p of chosen.points)observations.append(make('span','',((p[0]-start)/3600000).toFixed(1)+'h · '+formatNum(p[1])+' views'));content.append(observations)}
-  }
+  desc.textContent='Latest cumulative views grouped by publication date, not views earned that day. Select a date to compare its videos.';
+  if(!dates.includes(analyticsDate)){analyticsDate=data.daily.findLast(d=>d.count)?.date||dates.at(-1);analyticsVideoPage=0}
+  const pick=i=>{analyticsDate=dates[i];analyticsVideoPage=0;renderTrackerAnalytics()};
+  appendTrend(content,'Views by publication day',data.daily.map(d=>({label:graphShortDate(d.date),detail:dateText(d.date),note:d.count+' video'+(d.count===1?'':'s')+' · '+d.known+' with views'})),[{name:'Saved views',color:'#a44e36',values:data.daily.map(d=>d.count?d.views:0)}],dates.indexOf(analyticsDate),pick);
+  const selector=make('div','trend-date-selector'),label=make('label','','Videos on'),select=make('select');select.setAttribute('aria-label','Select publication date');dates.forEach(date=>{const option=make('option','',dateText(date));option.value=date;select.append(option)});select.value=analyticsDate;select.onchange=()=>pick(dates.indexOf(select.value));label.append(select);selector.append(label);content.append(selector);
+  const day=data.daily.find(d=>d.date===analyticsDate),list=(day?.list||[]).slice().sort(chronologicalVideos),page=chartPager(content,list.length,analyticsVideoPage,p=>{analyticsVideoPage=p;renderTrackerAnalytics()}),shown=list.slice(page.offset,page.end);
+  appendTrend(content,'Videos · '+dateText(analyticsDate),shown.map((r,i)=>({label:r.time?timeText(r.time):'#'+(page.offset+i+1),detail:graphVideoLabel(r)})),[{name:'Saved views',color:'#a44e36',values:shown.map(r=>Number.isSafeInteger(r.views)&&r.views>=0?r.views:null)}]);
  }else{
-  const sorted=data.refresh.slice().sort((a,b)=>(b.delta??-Infinity)-(a.delta??-Infinity)),comparable=sorted.filter(d=>d.delta!==null),max=Math.max(1,...comparable.map(d=>Math.abs(d.delta)));
-  const net=comparable.reduce((n,d)=>n+d.delta,0);
+  const sorted=data.refresh.slice().sort((a,b)=>chronologicalVideos(a.record,b.record)),comparable=sorted.filter(d=>d.delta!==null),net=comparable.reduce((n,d)=>n+d.delta,0);
   summary.append(graphMetric('Last refresh',lastRun?.at?stamp(lastRun.at):'Not run'),graphMetric('View change',comparable.length?(net>0?'+':'')+formatNum(net):'—'),graphMetric('Comparable videos',comparable.length+' / '+records.length));
-  desc.textContent='All tracked videos · change between the latest two successful counts; failed refreshes and first baselines have no comparable change. Latest saved totals are shown alongside.';
+  desc.textContent='All tracked videos in publication order. Compare latest saved views with the previous successful count, or switch to change. Each point is a video, not a refresh timestamp.';
   const selector=make('div','analytics-tabs analytics-metric-switch');
-  for(const [key,label] of [['views','Latest views'],['delta','View change']]){
+  for(const [key,label] of [['views','Latest vs previous'],['delta','View change']]){
    const button=make('button','button'+(analyticsRefreshMetric===key?' active':''),label);button.type='button';button.setAttribute('aria-pressed',String(analyticsRefreshMetric===key));button.onclick=()=>{analyticsRefreshMetric=key;renderTrackerAnalytics()};selector.append(button);
   }
   content.append(selector);
-  const byViews=analyticsRefreshMetric==='views',rows=byViews?sorted.slice().sort((a,b)=>(b.record.views??-1)-(a.record.views??-1)):sorted;
-  const scale=byViews?Math.max(1,...rows.map(d=>d.record.views||0)):max;
-  graphList(content,rows.map(d=>graphBar(graphVideoLabel(d.record),(Number.isSafeInteger(d.record.views)?formatNum(d.record.views)+' saved views':'Views unavailable')+(d.record.unavailable?' · refresh failed':d.delta===null?' · baseline or not refreshed':' · '+(d.delta>0?'+':'')+formatNum(d.delta)+' since refresh'),byViews?(Number.isSafeInteger(d.record.views)?d.record.views:null):d.delta,scale)),byViews?'Latest saved views per video':'View change per video','Add a video and click Refresh all views.');
+  const byViews=analyticsRefreshMetric==='views',page=chartPager(content,sorted.length,analyticsRefreshPage,p=>{analyticsRefreshPage=p;renderTrackerAnalytics()}),shown=sorted.slice(page.offset,page.end);
+  const points=shown.map((d,i)=>({label:'#'+(page.offset+i+1),detail:graphVideoLabel(d.record),note:(d.views===null?'Views unavailable':formatNum(d.views)+' saved views')+(d.record.unavailable?' · refresh failed':d.delta===null?' · baseline or not refreshed':' · '+(d.delta>0?'+':'')+formatNum(d.delta)+' since refresh')}));
+  const series=byViews?[{name:'Latest views',color:'#a44e36',values:shown.map(d=>d.views)},{name:'Previous views',color:'#53786a',dashed:true,values:shown.map(d=>d.previous)}]:[{name:'View change',color:'#a44e36',values:shown.map(d=>d.delta)}];
+  appendTrend(content,byViews?'Latest saved views per video':'View change per video',points,series);
  }
 }
 function setAnalyticsOpen(open){
  $('matrixAnalytics').hidden=!open;$('matrixGraphToggle').setAttribute('aria-expanded',String(open));$('matrixGraphToggle').textContent=open?'Hide graph':'▥ Graph';if(open)renderTrackerAnalytics();
 }
 $('matrixGraphToggle').onclick=()=>setAnalyticsOpen($('matrixAnalytics').hidden);$('analyticsClose').onclick=()=>setAnalyticsOpen(false);
-for(const [id,mode] of [['analyticsDaily','daily'],['analyticsFirst','first'],['analyticsRefresh','refresh']])$(id).onclick=()=>{analyticsMode=mode;renderTrackerAnalytics()};
+for(const [id,mode] of [['analyticsDaily','daily'],['analyticsRefresh','refresh']])$(id).onclick=()=>{analyticsMode=mode;renderTrackerAnalytics()};
 function shiftMatrix(direction){
  const days=Number($('matrixRange').value)||7,day=new Date(matrixEnd+'T12:00:00');day.setDate(day.getDate()+direction*days);matrixEnd=dateKey(day);if(matrixEnd>dateKey())matrixEnd=dateKey();renderChannelMatrix();
 }
