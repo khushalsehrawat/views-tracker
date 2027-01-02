@@ -55,3 +55,14 @@ The Daily tasks page now starts in Daily mode, listing channels vertically with 
 Daily channel entries also support an optional 250-character plain-text note, editable in both Daily and Monthly views. A note can be saved independently of the completion ticks; it remains in private account storage and backups until removed.
 
 If another tab saves first, the browser reloads the latest revision and re-applies independent changes to channel/date checklist fields (made, uploaded, note), retaining other saved workspace data. The server still rejects stale revisions. Competing edits to the same note or other incompatible changes are not silently overwritten; download a backup or copy drafts before reloading. No schema migration is required.
+
+
+### Campaign details and Channel Tracker graphs
+Campaign tasks optionally store a channel name (choose an existing channel or enter any name), a short note of up to 250 characters and up to 12 comma-separated tags. All are searchable and saved in the existing private account payload. Existing campaigns remain valid without the optional fields.
+
+Click **Graph** in Channel tracker to open three on-demand analytics modes:
+- **Daily videos**: latest cumulative saved views and number of videos by publication date, with individual video breakdown on day selection.
+- **First 24 hours**: per-video first-day view observations and a 0–24-hour time-axis chart for a selected video. Only actual timestamped observations within 24 hours of a confirmed YouTube publication time are included; the most recent observation per elapsed hour is kept. Older missing observations cannot be backfilled from public view counts. Refresh manually during the first day to build the graph.
+- **Last refresh**: latest saved views and comparable changes since the previous successful count, with unavailable counts and failed refreshes identified.
+
+Observations are kept with each video in the existing MySQL state payload and JSON backup. No schema migration or automatic refresh is required.

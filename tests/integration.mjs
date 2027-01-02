@@ -248,6 +248,21 @@ try{
  assert.deepEqual((await (await call('/api/state','GET',undefined,resetSession)).json()).data.channelDailyTasks,competing.channelDailyTasks);
  // A deleted channel cannot be restored by a stale checklist edit.
  assert.throws(()=>saveContext.mergeWorkspaceChanges(afterClear.data,competing,{...afterClear.data,channels:[],records:[],channelTags:[],channelDailyTasks:[]}),/removed/);
+ // Optional campaign fields and first-day observations round-trip without
+ // altering pre-existing account data, nor exposing campaign notes to admins.
+ const analyticsState=await (await call('/api/state','GET',undefined,resetSession)).json();
+ const publication='2026-12-30T08:30:00.000Z',startAt=Date.parse(publication);
+ const history=[[startAt+3600000,90],[startAt+7200000,125]];
+ const campaign={...analyticsState.data.tasks[0],channel:'Clips channel',note:'Post after 8pm',tags:['US','Comedy','High priority']};
+ const saveAnalytics={...analyticsState.data,tasks:[campaign,...analyticsState.data.tasks.slice(1)],records:analyticsState.data.records.map(r=>({...r,publishedAt:publication,timeSource:'youtube-api',viewHistory:history}))};
+ assert.equal((await call('/api/state','PUT',{revision:analyticsState.revision,data:{...saveAnalytics,tasks:[{...campaign,note:'x'.repeat(251)}]}},resetSession)).status,400);
+ assert.equal((await call('/api/state','PUT',{revision:analyticsState.revision,data:{...saveAnalytics,records:saveAnalytics.records.map(r=>({...r,viewHistory:[[startAt,-5]]}))}},resetSession)).status,400);
+ assert.equal((await call('/api/state','PUT',{revision:analyticsState.revision,data:saveAnalytics},resetSession)).status,200);
+ const persistedAnalytics=(await (await call('/api/state','GET',undefined,resetSession)).json()).data;
+ assert.deepEqual(persistedAnalytics.tasks[0],campaign);
+ assert.deepEqual(persistedAnalytics.records[0].viewHistory,history);
+ assert.deepEqual(persistedAnalytics.channelDailyTasks,analyticsState.data.channelDailyTasks);
+ assert.equal(persistedAnalytics.records[0].views,analyticsState.data.records[0].views);
  console.log('PASS: reproduced Daily Tasks 409; field-level note/checkbox recovery, reload persistence, note clearing, unchanged workspace preservation, same-note and deleted-channel protection.');
  const dayHelper=js.slice(js.indexOf('function dailyMonthRows('),js.indexOf('function dailyToggle('));
  const dayContext=vm.createContext({Date,Map,dateKey:d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')});vm.runInContext(dayHelper,dayContext);
@@ -302,12 +317,39 @@ try{
  const dates=publishContext.matrixDates('2026-12-31',7);assert.equal(dates[0],'2026-12-25');assert.equal(dates[6],'2026-12-31');
  const groups=publishContext.matrixGroups([{channel:'Example',date:'2026-12-29',timeSource:'youtube-api'},{channel:'EXAMPLE',date:'2026-12-29',timeSource:'youtube'},{channel:'Example',date:'2026-12-29',timeSource:'logged'}],dates);
  assert.equal(groups.get('example|2026-12-29').length,2);
- const initialHelper=js.slice(js.indexOf('function withInitialViews('),js.indexOf("$('videoForm').onsubmit"));
+ const initialHelper=js.slice(js.indexOf('function firstDayObservations('),js.indexOf("$('videoForm').onsubmit"));
  const initialContext=vm.createContext({Date,Number,withMetadata:(r,i)=>({...r,title:i.title||r.title})});
  vm.runInContext(initialHelper,initialContext);
  const baseline=initialContext.withInitialViews({title:'',views:null},{title:'Video',views:500});assert.equal(baseline.views,500);assert.equal(baseline.delta,null);assert.equal(baseline.unavailable,false);assert.ok(baseline.updated);
  const zero=initialContext.withInitialViews({}, {views:0});assert.equal(zero.views,0);assert.equal(zero.unavailable,false);
  const missing=initialContext.withInitialViews({},null);assert.equal(missing.views,null);assert.equal(missing.unavailable,true);assert.equal(missing.updated,null);
+ const sampleStart=Date.parse('2026-12-30T08:30:00Z'),sampleRecord={videoId:'sample',channel:'Art',date:'2026-12-30',time:'14:00',timeSource:'youtube-api',publishedAt:new Date(sampleStart).toISOString(),views:0,updated:new Date(sampleStart+60000).toISOString()};
+ const firstObs=initialContext.observeViews(sampleRecord,sampleRecord,new Date(sampleStart+3600000).toISOString(),100);
+ const secondObs=initialContext.observeViews(firstObs,firstObs,new Date(sampleStart+3700000).toISOString(),130);
+ const late=initialContext.observeViews(secondObs,secondObs,new Date(sampleStart+86400000).toISOString(),500);
+ assert.equal(JSON.stringify(late.viewHistory),JSON.stringify([[sampleStart+60000,0],[sampleStart+3700000,130]]));
+ assert.equal(late.views,500);
+ assert.equal(initialContext.firstDayObservations({...sampleRecord,timeSource:'logged'}).length,0);
+ const graphHelper=js.slice(js.indexOf('function trackerGraphData('),js.indexOf('function graphMetric('));
+ vm.runInContext(graphHelper,publishContext);
+ const graph=publishContext.trackerGraphData([{...late,delta:370},{...sampleRecord,videoId:'unknown',views:null,updated:null,unavailable:true},{...sampleRecord,videoId:'logged',timeSource:'logged',views:999}],['2026-12-30','2026-12-31']);
+ assert.equal(graph.daily[0].count,2);assert.equal(graph.daily[0].views,500);assert.equal(graph.daily[0].known,1);assert.equal(graph.daily[1].views,null);
+ assert.equal(graph.first[0].points.length,2);assert.equal(graph.first[1].points.length,0);assert.equal(graph.refresh[0].delta,370);assert.equal(graph.refresh[1].delta,null);
+ assert.equal(taskContext.normalizeTask({id:'task',name:'Campaign',channel:' Channel ',note:' Short note ',tags:['US','Comedy'],status:'todo'}).channel,'Channel');
+ assert.equal(taskContext.normalizeTask({id:'task',name:'Campaign',note:' Short note ',status:'todo'}).note,'Short note');
+ assert.throws(()=>taskContext.normalizeTask({id:'task',name:'Campaign',note:'x'.repeat(251),status:'todo'}));
+ // Exercise the actual graph tab click/render paths using the existing DOM fixture.
+ const analyticsNodes=new Map();
+ const analyticsEl=(tag='div',cls='',txt='')=>({...el(tag,cls,txt),style:{},getContext(){return null}});
+ const analyticsGet=id=>{if(!analyticsNodes.has(id))analyticsNodes.set(id,analyticsEl());return analyticsNodes.get(id)};
+ analyticsGet('matrixRange').value='7';analyticsGet('matrixAnalytics').hidden=true;
+ const graphContext=vm.createContext({$:analyticsGet,make:analyticsEl,records:[{...late,delta:370}],matrixEnd:'2026-12-31',lastRun:{at:'2026-12-31T10:00:00Z'},dateKey:keyDate,dateText:s=>s,timeText:s=>s,stamp:s=>s,formatNum:n=>String(n),Date,Number,Map,Set});
+ vm.runInContext(matrixHelper+metaHelper+js.slice(js.indexOf("let analyticsMode='daily'"),js.indexOf('function shiftMatrix(')),graphContext);
+ analyticsGet('matrixGraphToggle').onclick();assert.equal(analyticsGet('matrixAnalytics').hidden,false);assert.match(JSON.stringify(analyticsGet('analyticsContent').children),/Views by publication day/);
+ analyticsGet('analyticsFirst').onclick();assert.match(JSON.stringify(analyticsGet('analyticsContent').children),/First-day views by video/);assert.match(JSON.stringify(analyticsGet('analyticsContent').children),/130 views/);
+ analyticsGet('analyticsRefresh').onclick();assert.match(JSON.stringify(analyticsGet('analyticsContent').children),/Latest saved views per video/);assert.match(JSON.stringify(analyticsGet('analyticsContent').children),/370 since refresh/);
+ analyticsGet('analyticsClose').onclick();assert.equal(analyticsGet('matrixAnalytics').hidden,true);
+ console.log('PASS: campaign channel/notes/tags round-trip, bounded first 24h history and graph tab rendering, daily/refresh totals.');
  const tagHelpers=js.slice(js.indexOf('const fold='),js.indexOf('for(const r of records)'));
  const tagContext=vm.createContext({channelTags:[],Map,Set,String,Error});
  vm.runInContext(tagHelpers,tagContext);
@@ -320,7 +362,7 @@ try{
  wrapperContext.pending={};await wrapperContext.refreshFromWorkspace();assert.deepEqual(order,['database','new']);
  const fn=js.slice(js.indexOf('async function refreshAll()'),js.indexOf("for(const b of document.querySelectorAll('.refresh'))b.onclick=refreshFromWorkspace;"));
  const context=vm.createContext({records:[{videoId:'a',views:100,tags:['Campaign A']},{videoId:'b',views:null},{videoId:'c',views:200},{videoId:'d',views:10}],refreshing:false,lastRefresh:null,lastRun:null,setRefresh(){},toast(){},persist(){},render(){},request:async()=>[{id:'a',views:150},{id:'b',views:500},{id:'d',views:8}],withMetadata:r=>r,Date,Number,Map,Set,JSON});
- vm.runInContext(fn,context);await context.refreshAll();assert.equal(context.lastRun.delta,48);assert.equal(context.lastRun.compared,2);assert.equal(context.lastRun.baseline,1);assert.equal(context.lastRun.failed,1);assert.equal(context.records[2].views,200);assert.deepEqual(context.records[0].tags,['Campaign A']);
+ vm.runInContext(initialHelper+fn,context);await context.refreshAll();assert.equal(context.lastRun.delta,48);assert.equal(context.lastRun.compared,2);assert.equal(context.lastRun.baseline,1);assert.equal(context.lastRun.failed,1);assert.equal(context.records[2].views,200);assert.deepEqual(context.records[0].tags,['Campaign A']);
  console.log('PASS: admin password reset, re-authentication, session invalidation, account state preservation, private tasks, safe user links, task retention and account isolation, initial view retrieval and baseline, user/admin channel deletion, stale write rejection, channel isolation, admin login, user access denial, admin session revocation, overview totals, admin filter, password isolation, custom tags, input validation, tag persistence, account isolation, signup, password hashing, login, logout, session revocation, isolated state, cross-tab account change, legacy import, revision conflict, origin rejection, view metadata and refresh delta (mock DB).');
  process.exit(0);
 }catch(e){console.error(e);process.exit(1)}

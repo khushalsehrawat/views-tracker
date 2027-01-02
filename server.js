@@ -53,7 +53,7 @@ app.set('trust proxy',1);
 app.use((req,res,next)=>{res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://i.ytimg.com data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});next()});
 app.get('/live',(req,res)=>res.json({status:'running'}));
 app.get('/health',async(req,res)=>{try{await init();res.json({status:'ok'})}catch(e){console.error('Health check database unavailable:',e.code||e.name);res.status(503).json({status:'unavailable'})}});
-app.use('/api',express.json({limit:'2mb'}));
+app.use('/api',express.json({limit:'8mb'}));
 app.use('/api',(req,res,next)=>{
  if(['POST','PUT','DELETE','PATCH'].includes(req.method)){
   if(!req.is('application/json'))return res.status(415).json({error:'JSON required'});
@@ -272,7 +272,9 @@ function cleanTasks(value){
    if(typeof task.link!=='string'||task.link.length>2048)throw Error('Invalid campaign link');
    try{const url=new URL(task.link.trim());if(!['http:','https:'].includes(url.protocol)||url.username||url.password||!url.hostname)throw Error();link=url.href;if(link.length>2048)throw Error()}catch{throw Error('Enter a valid HTTP or HTTPS campaign link')}
   }
-  ids.add(task.id);tasks.push({id:task.id,name:task.name.trim(),link,tags:cleanTags(task.tags),status:task.status,created:finiteCount(task.created)?task.created:Date.now()});
+  for(const [field,max] of [['channel',100],['note',250]])if(task[field]!==undefined&&(typeof task[field]!=='string'||task[field].length>max))throw Error('Invalid task '+field);
+  const channel=(task.channel||'').trim(),note=(task.note||'').trim();
+  ids.add(task.id);tasks.push({id:task.id,name:task.name.trim(),link,tags:cleanTags(task.tags),status:task.status,created:finiteCount(task.created)?task.created:Date.now(),...(channel?{channel}:{}),...(note?{note}:{})});
  }
  return tasks;
 }
@@ -306,6 +308,19 @@ function cleanChannelDailyTasks(value,channels){
  }
  return result.sort((a,b)=>a.date.localeCompare(b.date)||a.channel.localeCompare(b.channel));
 }
+// One latest observation per hour of a video's confirmed first 24 hours.
+function cleanViewHistory(value,publishedAt,timeSource){
+ if(value===undefined)return [];
+ if(!Array.isArray(value)||value.length>25)throw Error('Invalid video view history');
+ const start=Date.parse(publishedAt),byHour=new Map();
+ for(const sample of value){
+  if(!Array.isArray(sample)||sample.length!==2||!finiteCount(sample[0])||!finiteCount(sample[1]))throw Error('Invalid view observation');
+  if(!['youtube','youtube-api'].includes(timeSource)||!Number.isFinite(start)||sample[0]<start||sample[0]>=start+86400000)continue;
+  const hour=Math.floor((sample[0]-start)/3600000),old=byHour.get(hour);
+  if(!old||sample[0]>=old[0])byHour.set(hour,sample);
+ }
+ return [...byHour.values()].sort((a,b)=>a[0]-b[0]);
+}
 function cleanState(value){
  if(!value||typeof value!=='object'||!Array.isArray(value.records)||!Array.isArray(value.channels)||value.records.length>5000||value.channels.length>500)throw Error('Invalid tracker data');
  const channels=[...new Set(value.channels.map(c=>text(c,100).trim()).filter(Boolean))],records=[],ids=new Set(),videos=new Set();
@@ -314,7 +329,8 @@ function cleanState(value){
   ids.add(r.id);videos.add(r.videoId);
   const channel=text(r.channel,100).trim();if(!channels.some(c=>c.toLowerCase()===channel.toLowerCase()))channels.push(channel);
   if(channels.length>500)throw Error('Too many channels');
-  records.push({id:text(r.id,128),videoId:r.videoId,channel,tags:cleanTags(r.tags),title:text(r.title,300),date:r.date,time:/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(r.time||'')?r.time:'',timeSource:['youtube','youtube-api','youtube-date','logged','recorded'].includes(r.timeSource)?r.timeSource:'recorded',publishedAt:iso(r.publishedAt),created:finiteCount(r.created)?r.created:Date.now(),views:finiteCount(r.views)?r.views:null,updated:iso(r.updated),delta:Number.isSafeInteger(r.delta)?r.delta:null,unavailable:!!r.unavailable});
+  const history=cleanViewHistory(r.viewHistory,iso(r.publishedAt),r.timeSource);
+  records.push({id:text(r.id,128),videoId:r.videoId,channel,tags:cleanTags(r.tags),title:text(r.title,300),date:r.date,time:/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(r.time||'')?r.time:'',timeSource:['youtube','youtube-api','youtube-date','logged','recorded'].includes(r.timeSource)?r.timeSource:'recorded',publishedAt:iso(r.publishedAt),created:finiteCount(r.created)?r.created:Date.now(),views:finiteCount(r.views)?r.views:null,updated:iso(r.updated),delta:Number.isSafeInteger(r.delta)?r.delta:null,unavailable:!!r.unavailable,...(history.length?{viewHistory:history}:{})});
  }
  let lastRun=null;const run=value.lastRun;
  if(run&&iso(run.at)&&['compared','baseline','refreshed','failed'].every(k=>finiteCount(run[k]))&&Number.isSafeInteger(run.delta))lastRun={at:iso(run.at),compared:run.compared,baseline:run.baseline,refreshed:run.refreshed,failed:run.failed,delta:run.delta};
