@@ -301,15 +301,15 @@ function drawTrendChart(canvas,points,series,index){
  ctx.scale(dpr,dpr);
  const {min,max,step}=trendBounds(series),left=80,right=width-26,top=22,bottom=height-42;
  const x=i=>points.length===1?(left+right)/2:left+i/Math.max(1,points.length-1)*(right-left),y=v=>bottom-(v-min)/(max-min)*(bottom-top);
- ctx.font='11px system-ui';ctx.textAlign='right';ctx.textBaseline='middle';ctx.fillStyle='#70675e';ctx.lineWidth=1;
- for(let v=min;v<=max;v+=step){const py=y(v);ctx.strokeStyle=v===0?'#cfc4b8':'#ede7df';ctx.beginPath();ctx.moveTo(left,py);ctx.lineTo(right,py);ctx.stroke();ctx.fillText(new Intl.NumberFormat('en-IN',{notation:'compact',maximumFractionDigits:1}).format(v),left-10,py)}
+ ctx.font='11px system-ui';ctx.textAlign='right';ctx.textBaseline='middle';ctx.fillStyle='#53647a';ctx.lineWidth=1;
+ for(let v=min;v<=max;v+=step){const py=y(v);ctx.strokeStyle=v===0?'#c5d4e6':'#e5ecf4';ctx.beginPath();ctx.moveTo(left,py);ctx.lineTo(right,py);ctx.stroke();ctx.fillText(new Intl.NumberFormat('en-IN',{notation:'compact',maximumFractionDigits:1}).format(v),left-10,py)}
  ctx.textAlign='center';const every=Math.max(1,Math.ceil(points.length/Math.max(2,Math.floor((right-left)/78))));
  for(let i=0;i<points.length;i++)if(i%every===0||i===points.length-1&&i%every>every/2){ctx.fillText(points[i].label,x(i),bottom+20)}
- if(Number.isInteger(index)&&index>=0&&index<points.length){ctx.strokeStyle='#cfc0b1';ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(x(index),top);ctx.lineTo(x(index),bottom);ctx.stroke();ctx.setLineDash([])}
+ if(Number.isInteger(index)&&index>=0&&index<points.length){ctx.strokeStyle='#c5d4e6';ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(x(index),top);ctx.lineTo(x(index),bottom);ctx.stroke();ctx.setLineDash([])}
  for(const line of series){
   ctx.strokeStyle=line.color;ctx.fillStyle=line.color;ctx.lineWidth=2.6;ctx.lineJoin='round';ctx.lineCap='round';ctx.setLineDash(line.dashed?[5,4]:[]);ctx.beginPath();let previous=false;
   line.values.forEach((v,i)=>{if(!Number.isFinite(v)){previous=false;return}if(previous)ctx.lineTo(x(i),y(v));else ctx.moveTo(x(i),y(v));previous=true});ctx.stroke();ctx.setLineDash([]);
-  line.values.forEach((v,i)=>{if(!Number.isFinite(v))return;ctx.beginPath();ctx.arc(x(i),y(v),i===index?5:3.2,0,Math.PI*2);ctx.fill();if(i===index){ctx.strokeStyle='#fffefa';ctx.lineWidth=1.5;ctx.stroke()}});
+  line.values.forEach((v,i)=>{if(!Number.isFinite(v))return;ctx.beginPath();ctx.arc(x(i),y(v),i===index?5:3.2,0,Math.PI*2);ctx.fill();if(i===index){ctx.strokeStyle='#ffffff';ctx.lineWidth=1.5;ctx.stroke()}});
  }
  return {width,left,right};
 }
@@ -352,10 +352,10 @@ function renderTrackerAnalytics(){
   desc.textContent='Latest cumulative views grouped by publication date, not views earned that day. Select a date to compare its videos.';
   if(!dates.includes(analyticsDate)){analyticsDate=data.daily.findLast(d=>d.count)?.date||dates.at(-1);analyticsVideoPage=0}
   const pick=i=>{analyticsDate=dates[i];analyticsVideoPage=0;renderTrackerAnalytics()};
-  appendTrend(content,'Views by publication day',data.daily.map(d=>({label:graphShortDate(d.date),detail:dateText(d.date),note:d.count+' video'+(d.count===1?'':'s')+' · '+d.known+' with views'})),[{name:'Saved views',color:'#a44e36',values:data.daily.map(d=>d.count?d.views:0)}],dates.indexOf(analyticsDate),pick);
+  appendTrend(content,'Views by publication day',data.daily.map(d=>({label:graphShortDate(d.date),detail:dateText(d.date),note:d.count+' video'+(d.count===1?'':'s')+' · '+d.known+' with views'})),[{name:'Saved views',color:'#3359b8',values:data.daily.map(d=>d.count?d.views:0)}],dates.indexOf(analyticsDate),pick);
   const selector=make('div','trend-date-selector'),label=make('label','','Videos on'),select=make('select');select.setAttribute('aria-label','Select publication date');dates.forEach(date=>{const option=make('option','',dateText(date));option.value=date;select.append(option)});select.value=analyticsDate;select.onchange=()=>pick(dates.indexOf(select.value));label.append(select);selector.append(label);content.append(selector);
   const day=data.daily.find(d=>d.date===analyticsDate),list=(day?.list||[]).slice().sort(chronologicalVideos),page=chartPager(content,list.length,analyticsVideoPage,p=>{analyticsVideoPage=p;renderTrackerAnalytics()}),shown=list.slice(page.offset,page.end);
-  appendTrend(content,'Videos · '+dateText(analyticsDate),shown.map((r,i)=>({label:r.time?timeText(r.time):'#'+(page.offset+i+1),detail:graphVideoLabel(r)})),[{name:'Saved views',color:'#a44e36',values:shown.map(r=>Number.isSafeInteger(r.views)&&r.views>=0?r.views:null)}]);
+  appendTrend(content,'Videos · '+dateText(analyticsDate),shown.map((r,i)=>({label:r.time?timeText(r.time):'#'+(page.offset+i+1),detail:graphVideoLabel(r)})),[{name:'Saved views',color:'#3359b8',values:shown.map(r=>Number.isSafeInteger(r.views)&&r.views>=0?r.views:null)}]);
  }else{
   const sorted=data.refresh.slice().sort((a,b)=>chronologicalVideos(a.record,b.record)),comparable=sorted.filter(d=>d.delta!==null),net=comparable.reduce((n,d)=>n+d.delta,0);
   summary.append(graphMetric('Last refresh',lastRun?.at?stamp(lastRun.at):'Not run'),graphMetric('View change',comparable.length?(net>0?'+':'')+formatNum(net):'—'),graphMetric('Comparable videos',comparable.length+' / '+records.length));
@@ -367,7 +367,7 @@ function renderTrackerAnalytics(){
   content.append(selector);
   const byViews=analyticsRefreshMetric==='views',page=chartPager(content,sorted.length,analyticsRefreshPage,p=>{analyticsRefreshPage=p;renderTrackerAnalytics()}),shown=sorted.slice(page.offset,page.end);
   const points=shown.map((d,i)=>({label:'#'+(page.offset+i+1),detail:graphVideoLabel(d.record),note:(d.views===null?'Views unavailable':formatNum(d.views)+' saved views')+(d.record.unavailable?' · refresh failed':d.delta===null?' · baseline or not refreshed':' · '+(d.delta>0?'+':'')+formatNum(d.delta)+' since refresh')}));
-  const series=byViews?[{name:'Latest views',color:'#a44e36',values:shown.map(d=>d.views)},{name:'Previous views',color:'#53786a',dashed:true,values:shown.map(d=>d.previous)}]:[{name:'View change',color:'#a44e36',values:shown.map(d=>d.delta)}];
+  const series=byViews?[{name:'Latest views',color:'#3359b8',values:shown.map(d=>d.views)},{name:'Previous views',color:'#147775',dashed:true,values:shown.map(d=>d.previous)}]:[{name:'View change',color:'#3359b8',values:shown.map(d=>d.delta)}];
   appendTrend(content,byViews?'Latest saved views per video':'View change per video',points,series);
  }
 }
